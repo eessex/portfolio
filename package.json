@@ -67,10 +67,12 @@
     "jest-fetch-mock": "^3",
     "postcss": "^8.5",
     "prettier": "^3.8",
+    "remark-parse": "^11.0.0",
     "sass": "^1.101",
     "ts-node": "^10.9.2",
     "tsx": "^4.23.1",
     "typescript": "^6",
-    "typescript-eslint": "^8.62"
+    "typescript-eslint": "^8.62",
+    "unified": "^11.0.0"
   }
 }

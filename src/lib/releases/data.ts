@@ -122,7 +122,7 @@ export async function fetchReleasesRaw(
           ${like}::text IS NULL
           OR r.title ILIKE ${like}
           OR r.short_description ILIKE ${like}
-          OR r.description ILIKE ${like}
+          OR searchable_markdown(r.description) ILIKE ${like}
           OR r.type ILIKE ${like}
           OR COALESCE(r.artist, p.title) ILIKE ${like}
           OR EXISTS (
@@ -160,7 +160,7 @@ export async function fetchReleasesRaw(
             ${like}::text IS NULL
             OR r.title ILIKE ${like}
             OR r.short_description ILIKE ${like}
-            OR r.description ILIKE ${like}
+            OR searchable_markdown(r.description) ILIKE ${like}
             OR r.type ILIKE ${like}
             OR COALESCE(r.artist, p.title) ILIKE ${like}
             OR EXISTS (

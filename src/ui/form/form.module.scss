@@ -71,6 +71,22 @@
     }
   }
 
+  // label left, toolbar right (like the pickers' Search button)
+  .label-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    column-gap: grids.space-em(2);
+    margin-bottom: grids.space-em(1);
+
+    // a description drops below both
+    > p {
+      order: 1;
+      flex-basis: 100%;
+    }
+  }
+
   h2 {
     margin-bottom: grids.space-rem(2);
   }

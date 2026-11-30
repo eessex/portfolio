@@ -23,6 +23,7 @@ import { useFormErrors } from '@/ui/form/form'
 import styles from '@/ui/form/form.module.scss'
 import { Input } from '@/ui/form/input'
 import { ItemEditForm } from '@/ui/form/item-edit-form'
+import { RichTextInput } from '@/ui/form/rich-text-input'
 import { toDateTimeInputValue } from '@/ui/format/dates'
 import { ImagesPicker } from '@/ui/images/images-picker'
 import { ItemPicker } from '@/ui/item-picker/item-picker'
@@ -104,8 +105,7 @@ function EventFormFields({ event }: EditEventFormProps) {
         errors={errors?.ticketLink}
         label='Ticket link'
       />
-      <Input
-        as='textarea'
+      <RichTextInput
         attributes={{
           maxLength: MAX_STRING_LENGTH_LONG,
           name: 'description'

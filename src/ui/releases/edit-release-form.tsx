@@ -28,6 +28,7 @@ import { FieldErrorList } from '@/ui/form/field-error-list'
 import { useFormErrors } from '@/ui/form/form'
 import { Input } from '@/ui/form/input'
 import { ItemEditForm } from '@/ui/form/item-edit-form'
+import { RichTextInput } from '@/ui/form/rich-text-input'
 import { Select } from '@/ui/form/select'
 import { ImagesPicker } from '@/ui/images/images-picker'
 import { ItemPicker } from '@/ui/item-picker/item-picker'
@@ -135,8 +136,7 @@ function ReleaseFormFields({
         />
         <FieldErrorList errors={errors?.[PUBLISHED_EDITIONS_FIELD]} />
       </div>
-      <Input
-        as='textarea'
+      <RichTextInput
         attributes={{
           maxLength: MAX_STRING_LENGTH_LONG,
           name: 'description'

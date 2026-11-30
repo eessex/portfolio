@@ -122,6 +122,12 @@ describe('RichText', () => {
     )
   })
 
+  it('decodes references and escapes in literal image syntax', () => {
+    const root = renderText('![R&amp;B \\*x\\*](https://x.co/a.png)')
+    expect(root.querySelector('a')).toBeNull()
+    expect(root).toHaveTextContent('![R&B *x*](https://x.co/a.png)')
+  })
+
   it('keeps a link after an escaped "!"', () => {
     const root = renderText('\\![a](https://x.co)')
     expect(root).toHaveTextContent('!a')

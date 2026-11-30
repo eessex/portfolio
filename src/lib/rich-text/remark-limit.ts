@@ -21,6 +21,8 @@ export const disabledConstructs = [
 type MdNode = {
   type: string
   value?: string
+  url?: string
+  title?: string | null
   children?: MdNode[]
   position?: {
     start: { offset?: number }
@@ -39,19 +41,23 @@ function isUnescapedBang(source: string, index: number) {
 // with labelStartImage off, `![a](b)` parses as "!" + link
 function keepImagesLiteral(node: MdNode, source: string) {
   if (!node.children) return
-  node.children = node.children.map((child) => {
-    const start = child.position?.start.offset
-    const end = child.position?.end.offset
-    if (
-      child.type === 'link' &&
-      start !== undefined &&
-      end !== undefined &&
-      isUnescapedBang(source, start - 1)
-    ) {
-      return { type: 'text', value: source.slice(start, end) }
-    }
+  node.children = node.children.flatMap((child): MdNode[] => {
     keepImagesLiteral(child, source)
-    return child
+    const start = child.position?.start.offset
+    if (
+      child.type !== 'link' ||
+      start === undefined ||
+      !isUnescapedBang(source, start - 1)
+    ) {
+      return [child]
+    }
+    // from the parsed node, so escapes decode as elsewhere
+    const title = child.title ? ` "${child.title}"` : ''
+    return [
+      { type: 'text', value: '[' },
+      ...(child.children ?? []),
+      { type: 'text', value: `](${child.url ?? ''}${title})` }
+    ]
   })
 }
 

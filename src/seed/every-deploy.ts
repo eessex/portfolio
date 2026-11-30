@@ -295,6 +295,14 @@ async function setupJsonbFunctions(client: EveryDeployClient) {
     $$ LANGUAGE sql STABLE;
   `)
 
+  // a description as searched: no markdown markers or link URLs
+  await client.query(`
+    CREATE OR REPLACE FUNCTION searchable_markdown(t TEXT)
+    RETURNS TEXT AS $$
+      SELECT regexp_replace(t, '[]][(][^)]*[)]|[*[]+', '', 'g');
+    $$ LANGUAGE sql IMMUTABLE;
+  `)
+
   await client.query(`
     CREATE OR REPLACE FUNCTION build_link_json(l links)
     RETURNS jsonb AS $$
@@ -471,7 +479,7 @@ async function ensureSetupCode(
  * SQL to it). The runner records it and refuses a checkout with a
  * lower one, so an older build can't re-apply stale definitions.
  */
-export const EVERY_DEPLOY_REVISION = 9
+export const EVERY_DEPLOY_REVISION = 10
 
 // In order: triggers call save_old_slug()
 export const everyDeploySteps: {

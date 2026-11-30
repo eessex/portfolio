@@ -87,7 +87,7 @@ export async function fetchProjectsRaw(
         ${like}::text IS NULL
         OR p.title ILIKE ${like}
         OR p.short_description ILIKE ${like}
-        OR p.description ILIKE ${like}
+        OR searchable_markdown(p.description) ILIKE ${like}
         OR p.type ILIKE ${like}
       );
     `,
@@ -109,7 +109,7 @@ export async function fetchProjectsRaw(
               ${like}::text IS NULL
               OR p.title ILIKE ${like}
               OR p.short_description ILIKE ${like}
-              OR p.description ILIKE ${like}
+              OR searchable_markdown(p.description) ILIKE ${like}
               OR p.type ILIKE ${like}
             )
             -- the default project leads the first page, so later pages
@@ -158,7 +158,7 @@ export async function fetchProjectsRaw(
             ${like}::text IS NULL
             OR p.title ILIKE ${like}
             OR p.short_description ILIKE ${like}
-            OR p.description ILIKE ${like}
+            OR searchable_markdown(p.description) ILIKE ${like}
             OR p.type ILIKE ${like}
           )
           -- the default project leads the first page, so later pages

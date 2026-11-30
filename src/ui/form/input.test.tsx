@@ -107,4 +107,33 @@ describe('Input', () => {
       expect(onBlur).toHaveBeenCalledTimes(1)
     })
   })
+
+  describe('toolbar', () => {
+    it('puts the label and toolbar in one row before the input', () => {
+      render(
+        <Input
+          as='textarea'
+          label='Notes'
+          toolbar={<div role='toolbar' aria-label='Tools' />}
+        />
+      )
+      const label = screen.getByText('Notes').closest('label')!
+      const toolbar = screen.getByRole('toolbar', { name: 'Tools' })
+
+      expect(label.parentElement).toBe(toolbar.parentElement)
+      expect(label.parentElement).toHaveClass('label-row')
+      expect(label.parentElement!.nextElementSibling).toBe(
+        screen.getByRole('textbox')
+      )
+    })
+
+    it('leaves the label unwrapped without a toolbar', () => {
+      render(<Input as='textarea' label='Notes' />)
+      const label = screen.getByText('Notes').closest('label')!
+
+      expect(label.nextElementSibling).toBe(
+        screen.getByRole('textbox')
+      )
+    })
+  })
 })

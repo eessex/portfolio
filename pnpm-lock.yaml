@@ -50,6 +50,9 @@ importers:
       jsdom:
         specifier: ^26.1.0
         version: 26.1.0
+      mdast-util-from-markdown:
+        specifier: ^2.1.0
+        version: 2.1.0
       next:
         specifier: 16.4.6
         version: 16.4.6(@babel/core@7.29.7)(@types/node@26.0.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(sass@1.101.0)

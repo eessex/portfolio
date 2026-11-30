@@ -30,10 +30,7 @@ function urlTransform(url: string) {
   return isAllowedHref(url) ? url : ''
 }
 
-/**
- * A description's markdown subset (see `policy.ts`), rendered on the
- * server. Never produces an HTML string.
- */
+/** A description's markdown subset (see `policy.ts`), as React nodes. */
 export function RichText({
   text,
   className

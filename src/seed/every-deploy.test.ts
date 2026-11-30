@@ -57,9 +57,9 @@ describe('everyDeploySteps', () => {
       .update(JSON.stringify(query.mock.calls))
       .digest('hex')
     expect({ revision: EVERY_DEPLOY_REVISION, checksum }).toEqual({
-      revision: 9,
+      revision: 10,
       checksum:
-        '527afc971f0c35bd25927f9f9dc25d09e02ff92809461ec9fb23ccb509e2c8c9'
+        '97897de151b2d7801024d20170ad7fa2763d3bb2028f14be7d379e3ed7448a50'
     })
   })
 

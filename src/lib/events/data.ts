@@ -45,7 +45,7 @@ export async function fetchEventsRaw(
           ${like}::text IS NULL
           OR e.title ILIKE ${like}
           OR e.short_description ILIKE ${like}
-          OR e.description ILIKE ${like}
+          OR searchable_markdown(e.description) ILIKE ${like}
           OR COALESCE(v.name, '') ILIKE ${like}
           OR COALESCE(v.address, '') ILIKE ${like}
           OR COALESCE(v.city, '') ILIKE ${like}
@@ -75,7 +75,7 @@ export async function fetchEventsRaw(
           ${like}::text IS NULL
           OR e.title ILIKE ${like}
           OR e.short_description ILIKE ${like}
-          OR e.description ILIKE ${like}
+          OR searchable_markdown(e.description) ILIKE ${like}
           OR COALESCE(v.name, '') ILIKE ${like}
           OR COALESCE(v.address, '') ILIKE ${like}
           OR COALESCE(v.city, '') ILIKE ${like}

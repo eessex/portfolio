@@ -1,0 +1,6 @@
+@use '@/ui/styles/grids';
+
+.toolbar {
+  display: flex;
+  gap: grids.space-rem(1);
+}

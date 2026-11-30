@@ -27,6 +27,7 @@ import styles from '@/ui/form/form.module.scss'
 import { Input } from '@/ui/form/input'
 import { InputLabel } from '@/ui/form/input-label'
 import { ItemEditForm } from '@/ui/form/item-edit-form'
+import { RichTextInput } from '@/ui/form/rich-text-input'
 import { Select } from '@/ui/form/select'
 import { toDateInputValue } from '@/ui/format/dates'
 import { ImagesPicker } from '@/ui/images/images-picker'
@@ -128,8 +129,7 @@ function ProjectFormFields({
           />
         </div>
       </fieldset>
-      <Input
-        as='textarea'
+      <RichTextInput
         attributes={{
           maxLength: MAX_STRING_LENGTH_LONG,
           name: 'description',

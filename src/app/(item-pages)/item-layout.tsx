@@ -48,6 +48,7 @@ import {
 } from '@/ui/items/item-date'
 import { LinksList } from '@/ui/links/link-list'
 import { PublishedEditionsCombined } from '@/ui/published-editions/published-editions'
+import { RichText } from '@/ui/rich-text/rich-text'
 import { itemEditUrl, itemUrl } from '@/ui/routes'
 import { formatVenueInline } from '@/ui/venues/format-venue-inline'
 
@@ -109,7 +110,10 @@ export default async function ItemLayout({
           )}
 
           {item.description && (
-            <p className={styles.description}>{item.description}</p>
+            <RichText
+              text={item.description}
+              className={styles.description}
+            />
           )}
 
           {!!contactInfo?.length && (

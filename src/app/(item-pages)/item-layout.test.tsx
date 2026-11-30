@@ -361,6 +361,34 @@ describe('ItemLayout contact info', () => {
   })
 })
 
+describe('ItemLayout description', () => {
+  it('renders the markdown subset and keeps other syntax literal', async () => {
+    render(
+      await ItemLayout({
+        item: {
+          ...projectFixtureBand,
+          description:
+            '**New** album\nout *now* on [Bandcamp](https://x.bandcamp.com)\n\n# not a heading\n[bad](javascript:alert(1))'
+        }
+      })
+    )
+
+    const article = screen.getByRole('article')
+    expect(within(article).getByText('New').tagName).toBe('STRONG')
+    expect(within(article).getByText('now').tagName).toBe('EM')
+    expect(
+      within(article).getByRole('link', { name: 'Bandcamp' })
+    ).toHaveAttribute('href', 'https://x.bandcamp.com')
+    expect(
+      within(article).queryByRole('link', { name: 'bad' })
+    ).toBeNull()
+    expect(article.querySelector('h1, h2')).toHaveTextContent(
+      projectFixtureBand.title
+    )
+    expect(article).toHaveTextContent('# not a heading')
+  })
+})
+
 type LayoutItem = Parameters<typeof ItemLayout>[0]['item']
 
 describe.each([

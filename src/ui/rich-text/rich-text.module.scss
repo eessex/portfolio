@@ -1,0 +1,15 @@
+.rich-text {
+  // on p, not the wrapper: react-markdown puts "\n" text between blocks
+  p {
+    margin: 0;
+    white-space: pre-line;
+  }
+
+  p + p {
+    margin-top: 1lh;
+  }
+
+  a[href] {
+    text-decoration: underline;
+  }
+}

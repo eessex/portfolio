@@ -76,10 +76,12 @@ function SettingsFormFields({
           errors,
           isRequired,
           existingItem,
-          onReadyChange
+          onReadyChange,
+          onBusyChange
         }) => (
           <EditImage
             image={existingItem}
+            onBusyChange={onBusyChange}
             errors={errors}
             isRequired={isRequired}
             isSvgAllowed
@@ -126,10 +128,12 @@ function SettingsFormFields({
           errors,
           isRequired,
           existingItem,
-          onReadyChange
+          onReadyChange,
+          onBusyChange
         }) => (
           <EditImage
             image={existingItem}
+            onBusyChange={onBusyChange}
             errors={errors}
             isRequired={isRequired}
             onReadyChange={onReadyChange}
@@ -151,10 +155,12 @@ function SettingsFormFields({
           errors,
           isRequired,
           existingItem,
-          onReadyChange
+          onReadyChange,
+          onBusyChange
         }) => (
           <EditImage
             image={existingItem}
+            onBusyChange={onBusyChange}
             errors={errors}
             isRequired={isRequired}
             isSvgAllowed

@@ -8,6 +8,9 @@ import {
 import { MAX_UPLOAD_FILE_SIZE } from '@/lib/images/util'
 import { mockFile } from '@/test/helpers'
 import { FileInputImage } from '@/ui/form/file-input-image'
+import { uploadImageFile } from '@/ui/images/direct-upload'
+
+const uploadImageFileMock = jest.mocked(uploadImageFile)
 
 URL.createObjectURL = jest.fn(() => 'blob:mock-preview')
 URL.revokeObjectURL = jest.fn()
@@ -338,6 +341,143 @@ describe('FileInputImage', () => {
     fireEvent.click(replaceButton)
     expect(clickSpy).toHaveBeenCalledTimes(1)
     clickSpy.mockRestore()
+  })
+
+  describe('direct upload', () => {
+    beforeEach(() => {
+      global.Image = LoadingImage as unknown as typeof Image
+      uploadImageFileMock.mockClear()
+    })
+
+    function hiddenValue(container: HTMLElement, name: string) {
+      return container.querySelector<HTMLInputElement>(
+        `input[type="hidden"][name="${name}"]`
+      )?.value
+    }
+
+    it('uploads a checked file once and submits its id, not the file', async () => {
+      uploadImageFileMock.mockResolvedValueOnce('staged-id')
+      const { container } = render(
+        <FileInputImage label='Upload new image' isSvgAllowed />
+      )
+
+      fireEvent.change(screen.getByLabelText(/upload new image/i), {
+        target: { files: [mockFile('cat.jpg')] }
+      })
+
+      await waitFor(() =>
+        expect(hiddenValue(container, 'uploadId')).toBe('staged-id')
+      )
+      expect(hiddenValue(container, 'uploadFilename')).toBe('cat.jpg')
+      expect(uploadImageFileMock).toHaveBeenCalledTimes(1)
+      expect(uploadImageFileMock).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'cat.jpg' }),
+        expect.objectContaining({ isSvgAllowed: true })
+      )
+    })
+
+    it('reports busy and shows progress until the upload finishes', async () => {
+      let finish: (id: string) => void = () => {}
+      uploadImageFileMock.mockImplementationOnce(
+        (_file, options) =>
+          new Promise((resolve) => {
+            options?.onProgress?.(40)
+            finish = resolve
+          })
+      )
+      const onBusyChange = jest.fn()
+      const { container } = render(
+        <FileInputImage
+          label='Upload new image'
+          onBusyChange={onBusyChange}
+        />
+      )
+
+      fireEvent.change(screen.getByLabelText(/upload new image/i), {
+        target: { files: [mockFile('cat.jpg')] }
+      })
+
+      const progress = await screen.findByRole('progressbar', {
+        name: /uploading cat.jpg/i
+      })
+      expect(progress).toHaveAttribute('value', '40')
+      expect(onBusyChange).toHaveBeenLastCalledWith(true)
+      expect(
+        container.querySelector('[data-uploading]')
+      ).not.toBeNull()
+      expect(hiddenValue(container, 'uploadId')).toBe('')
+
+      finish('staged-id')
+
+      await waitFor(() =>
+        expect(onBusyChange).toHaveBeenLastCalledWith(false)
+      )
+      expect(
+        screen.queryByRole('progressbar')
+      ).not.toBeInTheDocument()
+      expect(container.querySelector('[data-uploading]')).toBeNull()
+    })
+
+    it('reports busy from selection, before the preview has loaded', () => {
+      // never loads, so the upload never starts
+      global.Image = class {
+        onload = null
+        onerror = null
+        src = ''
+      } as unknown as typeof Image
+      const onBusyChange = jest.fn()
+      const { container } = render(
+        <FileInputImage
+          label='Upload new image'
+          onBusyChange={onBusyChange}
+        />
+      )
+
+      fireEvent.change(screen.getByLabelText(/upload new image/i), {
+        target: { files: [mockFile('cat.jpg')] }
+      })
+
+      expect(onBusyChange).toHaveBeenLastCalledWith(true)
+      expect(
+        container.querySelector('[data-uploading]')
+      ).not.toBeNull()
+      expect(uploadImageFileMock).not.toHaveBeenCalled()
+    })
+
+    it('drops the file with an error when the upload fails', async () => {
+      uploadImageFileMock.mockRejectedValueOnce(new Error('offline'))
+      const errorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+      const onChange = jest.fn()
+      const { container } = render(
+        <FileInputImage
+          label='Upload new image'
+          onChange={onChange}
+        />
+      )
+
+      fireEvent.change(screen.getByLabelText(/upload new image/i), {
+        target: { files: [mockFile('cat.jpg')] }
+      })
+
+      await screen.findByText(/couldn.t be uploaded/i)
+      expect(hiddenValue(container, 'uploadId')).toBeUndefined()
+      expect(onChange).toHaveBeenLastCalledWith('', undefined, true)
+      errorSpy.mockRestore()
+    })
+
+    it('does not upload a file the checks refuse', () => {
+      render(<FileInputImage label='Upload new image' />)
+
+      fireEvent.change(screen.getByLabelText(/upload new image/i), {
+        target: {
+          files: [mockFile('huge.jpg', MAX_UPLOAD_FILE_SIZE + 1)]
+        }
+      })
+
+      expect(uploadImageFileMock).not.toHaveBeenCalled()
+    })
   })
 
   it('does not mark the input required when the caller opts out', () => {

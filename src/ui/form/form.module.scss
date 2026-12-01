@@ -171,6 +171,14 @@ p.validation-text {
   margin-block: grids.space-em(2) 0;
 }
 
+// Shown above the preview while a picked image uploads
+.upload-progress {
+  display: block;
+  width: 100%;
+  margin-block-end: grids.space-em(2);
+  accent-color: var(--page-foreground-color);
+}
+
 // Size hint shown inside the file input, right-aligned
 .file-input > div:not([hidden]):has(> input[type='file']) {
   display: flex;

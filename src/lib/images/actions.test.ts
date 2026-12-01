@@ -24,6 +24,8 @@ jest.mock('@/lib/images/upload', () => ({
 const deleteImageFileMock = deleteImageFile as jest.Mock
 const uploadFileMock = uploadFile as jest.Mock
 
+const UPLOAD_ID = '9b2f6c1e-3d4a-4b5c-8d6e-7f8091a2b3c4'
+
 const uploadedFixture = {
   id: '9b2f6a1e-4c3d-4e5f-8a7b-1c2d3e4f5a6b',
   format: 'jpeg',
@@ -125,14 +127,10 @@ describe('Image Actions', () => {
 
     it('can create a new image', async () => {
       uploadFileMock.mockResolvedValueOnce(uploadedFixture)
-      const imageFileFixture = mockFile(
-        'uploaded-image.jpg',
-        2048,
-        'image/jpeg'
-      )
       const formData = formDataFromObject({
         ...createImageFixture,
-        file: imageFileFixture
+        uploadId: UPLOAD_ID,
+        uploadFilename: 'uploaded-image.jpg'
       })
 
       mockSql.mockResolvedValueOnce([imageFixture])
@@ -152,6 +150,40 @@ describe('Image Actions', () => {
       expect(mockSql).toHaveBeenCalledTimes(1)
     })
 
+    it('stores the upload the browser staged, by its id and filename', async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql.mockResolvedValueOnce([imageFixture])
+
+      await editImage(
+        formDataFromObject({
+          ...createImageFixture,
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'IMG_0001.JPG'
+        })
+      )
+
+      expect(uploadFileMock).toHaveBeenCalledWith(
+        { uploadId: UPLOAD_ID, filename: 'IMG_0001.JPG' },
+        undefined
+      )
+    })
+
+    it('asks a page from before direct upload to reload rather than taking its file', async () => {
+      const res = await editImage(
+        formDataFromObject({
+          ...createImageFixture,
+          file: mockFile('photo.jpg', 2048, 'image/jpeg')
+        })
+      )
+
+      expect(res?.ok).toBe(false)
+      expect(res!.message).toContain(
+        'Reload it and add the image again'
+      )
+      expect(uploadFileMock).not.toHaveBeenCalled()
+      expect(mockSql).not.toHaveBeenCalled()
+    })
+
     it('inserts the row with the id and file fields the upload issued', async () => {
       uploadFileMock.mockResolvedValueOnce(uploadedFixture)
       mockSql.mockResolvedValueOnce([imageFixture])
@@ -162,7 +194,8 @@ describe('Image Actions', () => {
           // never trusted from the form
           id: imageFixture.id,
           format: 'png',
-          file: mockFile('uploaded-image.jpg', 2048, 'image/jpeg')
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'uploaded-image.jpg'
         })
       )
 
@@ -190,7 +223,8 @@ describe('Image Actions', () => {
       const res = await editImage(
         formDataFromObject({
           ...createImageFixture,
-          file: mockFile('banner.jpg', 2048, 'image/jpeg')
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'banner.jpg'
         })
       )
 
@@ -202,7 +236,8 @@ describe('Image Actions', () => {
       const res = await editImage(
         formDataFromObject({
           ...imageFixture,
-          file: mockFile('other.jpg', 2048, 'image/jpeg')
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'other.jpg'
         }),
         imageFixture.id
       )
@@ -221,7 +256,8 @@ describe('Image Actions', () => {
       )
       const formData = formDataFromObject({
         ...createImageFixture,
-        file: mockFile('scan.jpg', 2048, 'image/jpeg')
+        uploadId: UPLOAD_ID,
+        uploadFilename: 'scan.jpg'
       })
 
       const res = await editImage(formData)
@@ -267,7 +303,8 @@ describe('Image Actions', () => {
 
       const res = await saveImageFromFields({
         ...createImageFixture,
-        file: mockFile('uploaded-image.jpg', 2048, 'image/jpeg')
+        uploadId: UPLOAD_ID,
+        uploadFilename: 'uploaded-image.jpg'
       })
 
       expect(uploadFileMock).toHaveBeenCalled()
@@ -371,7 +408,7 @@ describe('Image Actions', () => {
 
     it('ignores an untouched empty new slot', async () => {
       const result = await resolveOrderedImageIds({
-        'images[0].file': mockFile('', 0, ''),
+        'images[0].uploadId': '',
         'images[0].caption': '',
         'images[0].alt': '',
         'images[0].title': '',
@@ -396,7 +433,7 @@ describe('Image Actions', () => {
       ])
 
       const result = await resolveOrderedImageIds({
-        'images[0].file': mockFile('', 0, ''),
+        'images[0].uploadId': '',
         'images[0].caption': '',
         'images[1].aspect': 1.5,
         'images[1].url': 'https://example.com/image.jpg',
@@ -469,7 +506,7 @@ describe('Image Actions', () => {
       ])
 
       const data: Record<string, unknown> = {
-        'coverImage.file': mockFile(),
+        'coverImage.uploadId': UPLOAD_ID,
         'coverImage.aspect': 1.5,
         'coverImage.caption': 'A brand new cover'
       }
@@ -490,7 +527,7 @@ describe('Image Actions', () => {
       const data: Record<string, unknown> = {
         title: 'Site title',
         description: 'Site description',
-        'coverImage.file': mockFile(),
+        'coverImage.uploadId': UPLOAD_ID,
         'coverImage.aspect': 1.5,
         'coverImage.caption': 'cap',
         'coverImage.title': 'Image title'
@@ -498,7 +535,7 @@ describe('Image Actions', () => {
 
       await resolveCoverImageId(data)
 
-      expect(data).not.toHaveProperty('coverImage.file')
+      expect(data).not.toHaveProperty('coverImage.uploadId')
       expect(data).not.toHaveProperty('coverImage.aspect')
       expect(data).not.toHaveProperty('coverImage.caption')
       expect(data).not.toHaveProperty('coverImage.title')

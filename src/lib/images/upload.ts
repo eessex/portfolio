@@ -2,6 +2,7 @@
 
 import { createHash } from 'node:crypto'
 
+import { after } from 'next/server'
 import sharp, { type Metadata } from 'sharp'
 
 import { assertAuthed } from '@/lib/auth/guard'
@@ -9,15 +10,20 @@ import { sanitizeSvg } from '@/lib/images/sanitize-svg'
 import type { ImageFormat } from '@/lib/images/schemas/db'
 import {
   acceptedFormatsText,
+  acceptedImageTypes,
   animationTooLargeMessage,
   badAspectMessage,
+  formatMegabytes,
   MAX_ANIMATION_PIXELS,
   MAX_ASPECT,
   MAX_INPUT_PIXELS,
+  MAX_UPLOAD_FILE_SIZE,
   MIN_ASPECT,
   MIN_SHORT_EDGE,
+  STALE_UPLOAD_AGE_MS,
   tooManyPixelsMessage,
   tooSmallMessage,
+  UPLOAD_TOKEN_TTL_MS,
   uploadFormats,
   VARIANT_VERSION,
   VARIANT_WIDTHS
@@ -26,13 +32,17 @@ import {
   generateImageVariants,
   type ImageVariants
 } from '@/lib/images/variants'
+import { uuid } from '@/lib/schemas/primitives'
 import { storageAdapter } from '@/lib/storage'
 import {
   blobHostname,
+  IMAGE_UPLOAD_PATH_PREFIX,
   imageKey,
+  imageUploadKey,
   imageVariantKey,
   keyFromUrl
 } from '@/lib/storage/keys'
+import { StoredFileTooLargeError } from '@/lib/storage/types'
 
 /**
  * Real format and size from the bytes, not the name or MIME type.
@@ -136,38 +146,161 @@ export interface UploadOptions {
   isSvgAllowed?: boolean
 }
 
+/** A browser upload the save action picks up: see `createImageUpload`. */
+export interface StagedUpload {
+  uploadId: string
+  filename: string
+}
+
+const UPLOAD_NOT_FOUND_MESSAGE =
+  'The uploaded file is no longer available; add the image again'
+
 /**
- * Issues the image's id and writes the original to
- * `images/{id}.{ext}`, so every file derives from the id. The row is
- * inserted with this id afterwards (see `createImage`).
+ * Issues an image id and a token for the browser to upload its file to
+ * `uploads/{id}`, so the bytes never pass through a function. The
+ * token caps the size and types; the save re-checks the file anyway.
+ */
+export async function createImageUpload({
+  isSvgAllowed = false
+}: UploadOptions = {}) {
+  await assertAuthed()
+
+  const id = crypto.randomUUID()
+  const key = imageUploadKey(id)
+  const storage = storageAdapter()
+  const token = await storage.createClientUploadToken(key, {
+    maxBytes: MAX_UPLOAD_FILE_SIZE,
+    contentTypes: acceptedImageTypes(isSvgAllowed),
+    validUntil: Date.now() + UPLOAD_TOKEN_TTL_MS
+  })
+  after(sweepStaleUploads)
+  return { id, key, token }
+}
+
+const SWEEP_INTERVAL_MS = 10 * 60 * 1000
+let lastSweepAt = 0
+let isSweeping = false
+
+/** Deletes uploads no save picked up (a removed draft, a closed tab). */
+async function sweepStaleUploads() {
+  const now = Date.now()
+  if (isSweeping || now - lastSweepAt < SWEEP_INTERVAL_MS) return
+  isSweeping = true
+  try {
+    const storage = storageAdapter()
+    let count = 0
+    for await (const key of storage.list(
+      `${IMAGE_UPLOAD_PATH_PREFIX}/`,
+      { uploadedBefore: new Date(now - STALE_UPLOAD_AGE_MS) }
+    )) {
+      await storage.delete(key)
+      count++
+    }
+    if (count) console.info('Deleted stale uploads:', { count })
+    // only on success, so a failed sweep is retried by the next upload
+    lastSweepAt = now
+  } catch (err) {
+    console.error('Error deleting stale uploads:', err)
+  } finally {
+    isSweeping = false
+  }
+}
+
+/** A staged file that will never be accepted, so it isn't kept. */
+class RefusedUploadError extends Error {}
+
+/**
+ * Validates a browser upload and writes the original to
+ * `images/{id}.{ext}` under the id `createImageUpload` issued, so
+ * every file derives from it. The row is inserted with this id
+ * afterwards (see `createImage`). The staged file is deleted once
+ * stored or refused, but kept after a storage error so a resave can
+ * retry it (the sweep removes it if none does).
  */
 export async function uploadFile(
-  file: File,
+  { uploadId, filename }: StagedUpload,
   { isSvgAllowed = false }: UploadOptions = {}
 ): Promise<UploadedImage> {
   await assertAuthed()
 
+  if (!uuid.safeParse(uploadId).success) {
+    throw new Error(UPLOAD_NOT_FOUND_MESSAGE)
+  }
+  const id = uploadId.toLowerCase()
+  const uploadKey = imageUploadKey(id)
+  const storage = storageAdapter()
+  let isStagedKept = false
+  try {
+    return await storeUpload(id, uploadKey, filename, isSvgAllowed)
+  } catch (err) {
+    isStagedKept = !(err instanceof RefusedUploadError)
+    if (isStagedKept) {
+      console.error(
+        'Error storing upload, kept staged:',
+        uploadKey,
+        err
+      )
+    }
+    throw err
+  } finally {
+    if (!isStagedKept) {
+      try {
+        await storage.delete(uploadKey)
+      } catch (err) {
+        console.error('Error deleting staged upload:', uploadKey, err)
+      }
+    }
+  }
+}
+
+async function storeUpload(
+  id: string,
+  uploadKey: string,
+  filename: string,
+  isSvgAllowed: boolean
+): Promise<UploadedImage> {
+  const storage = storageAdapter()
   const startedAt = performance.now()
+  let staged: Buffer | undefined
+  try {
+    staged = await storage.read(uploadKey, {
+      maxBytes: MAX_UPLOAD_FILE_SIZE
+    })
+  } catch (err) {
+    if (!(err instanceof StoredFileTooLargeError)) throw err
+    console.warn('Refused image upload:', {
+      id,
+      size: err.size,
+      reason: 'too large'
+    })
+    throw new RefusedUploadError(
+      `"${filename}" is too large. Choose a file under ${formatMegabytes(MAX_UPLOAD_FILE_SIZE)}`
+    )
+  }
+  if (!staged) {
+    console.warn('Refused image upload:', { id, reason: 'not found' })
+    throw new RefusedUploadError(UPLOAD_NOT_FOUND_MESSAGE)
+  }
+  const fetchedAt = performance.now()
+
   let image: Awaited<ReturnType<typeof readImage>>
   try {
-    image = await readImage(
-      Buffer.from(await file.arrayBuffer()),
-      file.name,
-      isSvgAllowed
-    )
+    image = await readImage(staged, filename, isSvgAllowed)
   } catch (err) {
     console.warn('Refused image upload:', {
-      size: file.size,
+      id,
+      size: staged.length,
       reason: (err as Error).message
     })
-    throw err
+    // the bytes decide it, so a retry would be refused the same way
+    throw new RefusedUploadError((err as Error).message, {
+      cause: err
+    })
   }
   const { bytes } = image
-  const id = crypto.randomUUID()
   const key = imageKey(id, image.format)
   const readAt = performance.now()
 
-  const storage = storageAdapter()
   await storage.put(key, bytes, image.contentType)
   const putAt = performance.now()
 
@@ -185,10 +318,11 @@ export async function uploadFile(
   console.info('Uploaded image:', {
     key,
     provider: storage.provider,
-    size: file.size,
+    size: staged.length,
     width: image.width,
     height: image.height,
-    readMs: Math.round(readAt - startedAt),
+    fetchMs: Math.round(fetchedAt - startedAt),
+    readMs: Math.round(readAt - fetchedAt),
     putMs: Math.round(putAt - readAt),
     variantsMs: Math.round(performance.now() - putAt)
   })
@@ -197,7 +331,7 @@ export async function uploadFile(
     format: image.format,
     width: image.width,
     height: image.height,
-    originalFilename: file.name,
+    originalFilename: filename,
     contentHash: createHash('sha256').update(bytes).digest('hex'),
     url: storage.publicUrl(key),
     ...variants

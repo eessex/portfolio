@@ -36,12 +36,17 @@ export function acceptedFormatsText(isSvgAllowed = false) {
     : 'JPEG, PNG, WebP or GIF'
 }
 
-// Files still pass through a server action: Vercel caps its body at ~4.5 MB.
-// New files may total 4 MB per save, leaving ~500 KB for the other fields
-// and multipart overhead (tens of KB in practice).
-export const MAX_UPLOAD_FILE_SIZE = 4 * 1000 * 1000
-export const MAX_UPLOAD_REQUEST_SIZE = 4 * 1000 * 1000
-export const SERVER_ACTION_BODY_SIZE_LIMIT = '4.5mb'
+// The browser uploads straight to storage, so no function body cap applies
+export const MAX_UPLOAD_FILE_SIZE = 10 * 1000 * 1000
+
+/** How long a client upload token stays valid. */
+export const UPLOAD_TOKEN_TTL_MS = 10 * 60 * 1000
+
+/** Staged uploads no save picked up are deleted after this. */
+export const STALE_UPLOAD_AGE_MS = 24 * 60 * 60 * 1000
+
+/** Above this, the browser uploads in parallel parts. */
+export const MULTIPART_UPLOAD_SIZE = 5 * 1000 * 1000
 
 // Below this, nothing on the site looks right
 export const MIN_SHORT_EDGE = 600
@@ -177,15 +182,6 @@ export function ogImage(image: SizedImage & VariantImage) {
 
 export function formatMegabytes(bytes: number) {
   return `${Number((bytes / 1000 / 1000).toFixed(1))} MB`
-}
-
-/** Total size of the files a form submits, ie its new uploads. */
-export function newFilesSize(formData: FormData) {
-  let total = 0
-  for (const value of formData.values()) {
-    if (value instanceof File) total += value.size
-  }
-  return total
 }
 
 export function badAspectMessage(name: string) {

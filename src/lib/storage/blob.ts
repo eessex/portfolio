@@ -1,14 +1,19 @@
-import { del, list, put } from '@vercel/blob'
+import { BlobNotFoundError, del, head, list, put } from '@vercel/blob'
+import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client'
 
 import { publicUrl, STORAGE_CACHE_MAX_AGE } from '@/lib/storage/keys'
-import type { StorageAdapter } from '@/lib/storage/types'
+import {
+  type StorageAdapter,
+  StoredFileTooLargeError
+} from '@/lib/storage/types'
 
 /**
  * Vercel Blob, read-write through BLOB_READ_WRITE_TOKEN. Server-only,
  * deliberately not a `'use server'` module.
  */
 export function createBlobAdapter(): StorageAdapter {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  const token = process.env.BLOB_READ_WRITE_TOKEN
+  if (!token) {
     throw new Error('Blob storage needs BLOB_READ_WRITE_TOKEN')
   }
 
@@ -34,19 +39,82 @@ export function createBlobAdapter(): StorageAdapter {
       }
     },
 
+    async read(key, options) {
+      let blob
+      try {
+        blob = await head(key)
+      } catch (err) {
+        if (err instanceof BlobNotFoundError) return undefined
+        throw err
+      }
+      if (options?.maxBytes && blob.size > options.maxBytes) {
+        throw new StoredFileTooLargeError(blob.size)
+      }
+      // no-store: a just-written file must not come from a cache
+      const res = await fetch(blob.url, { cache: 'no-store' })
+      if (!res.ok) {
+        throw new Error(`Failed to read ${key}: ${res.status}`)
+      }
+      return readBody(res, options?.maxBytes)
+    },
+
     async delete(key) {
       await del(key)
     },
 
-    async *list(prefix) {
+    async *list(prefix, options) {
+      const before = options?.uploadedBefore?.getTime()
       let cursor: string | undefined
       do {
         const res = await list({ prefix, cursor })
-        for (const { pathname } of res.blobs) yield pathname
+        for (const { pathname, uploadedAt } of res.blobs) {
+          if (before === undefined || uploadedAt.getTime() < before) {
+            yield pathname
+          }
+        }
         cursor = res.hasMore ? res.cursor : undefined
       } while (cursor)
     },
 
-    publicUrl: (key) => publicUrl(key)
+    publicUrl: (key) => publicUrl(key),
+
+    createClientUploadToken(key, options) {
+      return generateClientTokenFromReadWriteToken({
+        token,
+        pathname: key,
+        maximumSizeInBytes: options.maxBytes,
+        allowedContentTypes: options.contentTypes,
+        validUntil: options.validUntil,
+        addRandomSuffix: false,
+        allowOverwrite: false
+      })
+    }
   }
+}
+
+/** The body's bytes, stopping once past `maxBytes` whatever `head` said. */
+async function readBody(
+  res: Response,
+  maxBytes: number | undefined
+): Promise<Buffer> {
+  const declared = Number(res.headers.get('content-length'))
+  if (maxBytes && declared > maxBytes) {
+    await res.body?.cancel()
+    throw new StoredFileTooLargeError(declared)
+  }
+  if (!res.body) return Buffer.alloc(0)
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done: isDone, value } = await reader.read()
+    if (isDone) break
+    size += value.byteLength
+    if (maxBytes && size > maxBytes) {
+      await reader.cancel()
+      throw new StoredFileTooLargeError(size)
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks, size)
 }

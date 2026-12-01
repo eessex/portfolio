@@ -3,6 +3,7 @@ import { uploadFormats } from '@/lib/images/util'
 import {
   blobHostname,
   imageKey,
+  imageUploadKey,
   keyFromUrl,
   publicUrl
 } from '@/lib/storage/keys'
@@ -58,6 +59,12 @@ describe('imageKey', () => {
     expect(imageSchema.in.shape.format.unwrap().options).toEqual(
       Object.keys(uploadFormats)
     )
+  })
+})
+
+describe('imageUploadKey', () => {
+  it('stages a browser upload outside images/, with no extension', () => {
+    expect(imageUploadKey(id)).toBe(`uploads/${id}`)
   })
 })
 

@@ -25,6 +25,7 @@ import {
   type UploadOptions
 } from '@/lib/images/upload'
 import { imageAspect } from '@/lib/images/util'
+import { MAX_STRING_LENGTH_SHORT } from '@/lib/schemas/primitives'
 import { formatDbResponseForClient } from '@/lib/util'
 
 /**
@@ -55,12 +56,15 @@ export async function editImage(formData: FormData, id?: string) {
 const REPLACE_FILE_MESSAGE =
   'To change the picture, remove this image and add a new one.'
 
+const RELOAD_MESSAGE =
+  'This page is out of date. Reload it and add the image again.'
+
 /**
- * Uploads a newly selected file before validation, replacing the
- * form's `file` entry with the stored file's id, url, format and size.
- * Those fields only ever come from an upload, never from the form. An
- * existing image's file never changes, so a file submitted with an
- * `id` is refused.
+ * Stores a newly uploaded file before validation, replacing the
+ * form's `uploadId`/`uploadFilename` entries with the stored file's
+ * id, url, format and size. Those fields only ever come from an
+ * upload, never from the form. An existing image's file never changes,
+ * so an upload submitted with an `id` is refused.
  */
 async function uploadNewFile(
   data: Record<string, unknown>,
@@ -70,15 +74,34 @@ async function uploadNewFile(
   delete data.id
   for (const field of storedFileFieldNames) delete data[field]
 
-  const clientFile = data.file as File | undefined
+  const uploadId = data.uploadId
+  const filename = data.uploadFilename
+  // a page loaded before direct upload still posts the file itself
+  const legacyFile = data.file
+  delete data.uploadId
+  delete data.uploadFilename
   delete data.file
-  if (!clientFile?.name || clientFile.size === 0) return data
+  if (typeof uploadId !== 'string' || !uploadId) {
+    if (legacyFile instanceof File && legacyFile.size > 0) {
+      throw new Error(RELOAD_MESSAGE)
+    }
+    return data
+  }
 
   if (id) throw new Error(REPLACE_FILE_MESSAGE)
 
   let uploaded: Awaited<ReturnType<typeof uploadFile>>
   try {
-    uploaded = await uploadFile(clientFile, options)
+    uploaded = await uploadFile(
+      {
+        uploadId,
+        filename:
+          typeof filename === 'string' && filename
+            ? filename.slice(0, MAX_STRING_LENGTH_SHORT)
+            : 'image'
+      },
+      options
+    )
   } catch (cause) {
     throw new Error('Failed to upload file.', { cause })
   }

@@ -33,9 +33,15 @@ export function ImagesPicker({
       renderExistingResult={formatImageResult}
       renderNewItemSummary={formatNewImageSummary}
       schema={imageClientFieldsSchema}
-      renderEditItemForm={({ errors, isRequired, existingItem }) => (
+      renderEditItemForm={({
+        errors,
+        isRequired,
+        existingItem,
+        onBusyChange
+      }) => (
         <EditImage
           image={existingItem}
+          onBusyChange={onBusyChange}
           errors={errors}
           isRequired={isRequired}
         />

@@ -6,7 +6,11 @@ import type {
   Image
 } from '@/lib/images/schemas/db'
 import { imageTypes } from '@/lib/images/schemas/db'
-import { imageAspect } from '@/lib/images/util'
+import {
+  formatMegabytes,
+  imageAspect,
+  MAX_UPLOAD_FILE_SIZE
+} from '@/lib/images/util'
 import { MAX_STRING_LENGTH_SHORT } from '@/lib/schemas/primitives'
 import {
   DisclosureDetails,
@@ -33,6 +37,8 @@ interface EditImageProps {
    * successfully parsed or back.
    */
   onReadyChange?: (isReady: boolean) => void
+  /** True while a picked file uploads; a picker holds Save until it's done */
+  onBusyChange?: (isBusy: boolean) => void
 }
 
 export const EditImage = ({
@@ -40,7 +46,8 @@ export const EditImage = ({
   image,
   isRequired = true,
   isSvgAllowed,
-  onReadyChange
+  onReadyChange,
+  onBusyChange
 }: EditImageProps) => {
   const [type, setType] = useState<string | undefined>(
     image?.type || undefined
@@ -86,12 +93,13 @@ export const EditImage = ({
           'aria-controls': detailsFieldsetId,
           'aria-expanded': isExpanded
         }}
-        validationText='4MB size limit' // FIXME: use const
+        validationText={`${formatMegabytes(MAX_UPLOAD_FILE_SIZE)} size limit`}
         image={formImage}
         isReplaceable={!id}
         isSvgAllowed={isSvgAllowed}
         label='Upload new image'
         onChange={onFileChange}
+        onBusyChange={onBusyChange}
         isLabelHidden={!isExpanded}
       />
       <DisclosureDetails {...disclosure} legend='Image details'>

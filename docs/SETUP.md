@@ -134,7 +134,7 @@ GitHub page — Vercel deploys it automatically.
 ### Resetting a password from your computer
 
 The last resort, for when you've lost your password and your recovery
-codes and there's no other admin. It needs [Node.js 22](https://nodejs.org)
+codes and there's no other admin. It needs [Node.js 26](https://nodejs.org)
 and a copy of your fork on your computer.
 
 1. In Vercel, open your project → **Settings → Environment Variables**

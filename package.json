@@ -6,6 +6,12 @@
   "engines": {
     "node": "26.x"
   },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "11.x"
+    }
+  },
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
@@ -19,8 +25,8 @@
     "typecheck": "tsc --noEmit",
     "prettier": "prettier --write .",
     "test": "NODE_ENV=test NODE_OPTIONS=--no-deprecation jest",
-    "test:watch": "npm run test -- --watch",
-    "test:quiet": "npm run test -- --silent --noStackTrace",
+    "test:watch": "pnpm test --watch",
+    "test:quiet": "pnpm test --silent --noStackTrace",
     "check": "pnpm typecheck && pnpm lint && pnpm test:quiet && pnpm build"
   },
   "dependencies": {

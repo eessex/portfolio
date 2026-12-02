@@ -63,12 +63,10 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           token: ${{ steps.app.outputs.token || github.token }}
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v5
         with:
-          node-version: 26
+          node-version-file: package.json
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # A run that died after pushing the release commit (or the tag)

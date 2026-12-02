@@ -4,7 +4,7 @@
   "license": "FSL-1.1-ALv2",
   "private": true,
   "engines": {
-    "node": ">=22.9"
+    "node": "26.x"
   },
   "scripts": {
     "dev": "next dev --turbopack",

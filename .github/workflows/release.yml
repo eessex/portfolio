@@ -68,7 +68,7 @@ jobs:
           version: 11
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # A run that died after pushing the release commit (or the tag)

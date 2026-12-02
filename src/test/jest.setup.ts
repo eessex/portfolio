@@ -30,10 +30,17 @@ jest.mock('next/headers', () => ({
   cookies: jest.fn(async () => ({ toString: () => '' }))
 }))
 
-// outside a request, connection() has no scope to defer to
+// outside a request, connection() and after() have no scope to defer to
 jest.mock('next/server', () => ({
   ...jest.requireActual('next/server'),
-  connection: jest.fn(async () => {})
+  connection: jest.fn(async () => {}),
+  after: jest.fn()
+}))
+
+// Picked images upload straight to storage; forms under test get an id
+// at once. direct-upload.test.ts tests the real module.
+jest.mock('@/ui/images/direct-upload', () => ({
+  uploadImageFile: jest.fn(async () => 'upload-id')
 }))
 
 // ESM-only packages Jest can't parse

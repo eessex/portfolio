@@ -9,6 +9,12 @@ import { uploadFormats, variantSuffix } from '../images/util'
 /** Every original lives at `images/{id}.{ext}`. */
 export const IMAGE_PATH_PREFIX = 'images'
 
+/**
+ * Browser uploads land at `uploads/{id}` until the save that reads
+ * them writes `images/{id}.{ext}`; only the server knows the format.
+ */
+export const IMAGE_UPLOAD_PATH_PREFIX = 'uploads'
+
 /** Generated site icons: `icons/{imageId}/v{version}/{file}`. */
 export const ICON_PATH_PREFIX = 'icons'
 
@@ -45,6 +51,11 @@ export function imageKey(id: string, format: string): string {
   const upload = uploadFormats[format]
   if (!upload) throw new Error(`Unknown image format "${format}"`)
   return `${IMAGE_PATH_PREFIX}/${id}.${upload.ext}`
+}
+
+/** A browser upload, before its save validates and stores it. */
+export function imageUploadKey(id: string): string {
+  return `${IMAGE_UPLOAD_PATH_PREFIX}/${id}`
 }
 
 /** One of an original's WebP widths; see `imageVariantUrl`. */

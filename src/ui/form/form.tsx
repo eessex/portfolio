@@ -11,13 +11,9 @@ import {
   useState
 } from 'react'
 
-import {
-  formatMegabytes,
-  MAX_UPLOAD_REQUEST_SIZE,
-  newFilesSize
-} from '@/lib/images/util'
 import type { FormResponse } from '@/lib/types'
 import { Dialog } from '@/ui/dialog/dialog'
+import { UPLOADING_ATTRIBUTE } from '@/ui/form/file-input-image'
 import styles from '@/ui/form/form.module.scss'
 import { useToast } from '@/ui/toast/toast-context'
 
@@ -148,6 +144,14 @@ export function Form<T>({
   // prevent reload
   function handleSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (
+      event.currentTarget.querySelector(`[${UPLOADING_ATTRIBUTE}]`)
+    ) {
+      addErrorMessage(
+        'Wait for images to finish uploading, then save.'
+      )
+      return
+    }
     const formData = new FormData(event.currentTarget)
     startTransition(() => formAction(formData))
   }
@@ -160,14 +164,6 @@ export function Form<T>({
 
     const isDirty = isFormDirty(formData, initialState)
 
-    const filesSize = newFilesSize(formData)
-    if (filesSize > MAX_UPLOAD_REQUEST_SIZE) {
-      addErrorMessage(
-        `New images in this form total ${formatMegabytes(filesSize)}, over the ${formatMegabytes(MAX_UPLOAD_REQUEST_SIZE)} one save can take. Save fewer at a time, then add the rest.`
-      )
-      return prevState
-    }
-
     if (!isDirty && !isSubmittedUnchanged) {
       if (onSuccess) {
         onSuccess()
@@ -178,7 +174,7 @@ export function Form<T>({
     }
 
     try {
-      const res = await action(formData)
+      const res = await action(withoutFiles(formData))
       if (!res || !res.ok) {
         if (res?.message === OPERATION_CANCELLED_MESSAGE) {
           console.info(OPERATION_CANCELLED_MESSAGE)
@@ -288,6 +284,18 @@ function serializeFormData(formData: FormData): string {
           : [value.name, value.size, value.lastModified]
     ])
   )
+}
+
+/**
+ * Images upload straight to storage and submit their `uploadId`, so a
+ * save never carries file bytes (Vercel caps a function body at ~4.5 MB).
+ */
+function withoutFiles(formData: FormData): FormData {
+  const sent = new FormData()
+  for (const [name, value] of formData.entries()) {
+    if (typeof value === 'string') sent.append(name, value)
+  }
+  return sent
 }
 
 function isEmptyFile(file: File) {

@@ -258,7 +258,33 @@ describe('Form', () => {
 
       await screen.findByText('Changes saved.')
       expect(action).toHaveBeenCalledTimes(1)
+      // the bytes went straight to storage; only text fields are sent
+      const sent = action.mock.calls[0]![0] as FormData
+      expect(sent.has('iconImage.file')).toBe(false)
       global.FormData = RealFormData
+    })
+
+    it('holds the save while an image is still uploading', async () => {
+      const action = jest.fn().mockResolvedValue({ ok: true })
+      render(
+        <ToastProvider>
+          <Form action={action}>
+            <label htmlFor='title'>Title</label>
+            <input id='title' name='title' defaultValue='Original' />
+            <div data-uploading='true' />
+          </Form>
+        </ToastProvider>
+      )
+
+      fireEvent.change(screen.getByLabelText(/title/i), {
+        target: { value: 'Changed' }
+      })
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+      await screen.findByText(
+        'Wait for images to finish uploading, then save.'
+      )
+      expect(action).not.toHaveBeenCalled()
     })
 
     it('saves when a repeated field changes anywhere but its last value', async () => {

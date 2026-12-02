@@ -1,8 +1,20 @@
 /** @jest-environment node */
+import { after } from 'next/server'
 import sharp from 'sharp'
 
-import { deleteImageFile, uploadFile } from '@/lib/images/upload'
-import { VARIANT_VERSION, VARIANT_WIDTHS } from '@/lib/images/util'
+import {
+  createImageUpload,
+  deleteImageFile,
+  uploadFile,
+  type UploadOptions
+} from '@/lib/images/upload'
+import {
+  MAX_UPLOAD_FILE_SIZE,
+  STALE_UPLOAD_AGE_MS,
+  VARIANT_VERSION,
+  VARIANT_WIDTHS
+} from '@/lib/images/util'
+import { StoredFileTooLargeError } from '@/lib/storage/types'
 
 jest.mock('@/lib/images/util', () => ({
   ...jest.requireActual('@/lib/images/util'),
@@ -12,14 +24,39 @@ jest.mock('@/lib/images/util', () => ({
 
 const mockPut = jest.fn()
 const mockDelete = jest.fn()
+const mockRead = jest.fn()
+const mockList = jest.fn()
+const mockCreateToken = jest.fn()
 jest.mock('@/lib/storage', () => ({
   storageAdapter: () => ({
     provider: 'blob',
     put: mockPut,
+    read: mockRead,
     delete: mockDelete,
+    list: mockList,
+    createClientUploadToken: mockCreateToken,
     publicUrl: (key: string) => `https://bucket.example/${key}`
   })
 }))
+
+// files the browser has uploaded to uploads/{id}
+const staged = new Map<string, Buffer>()
+beforeEach(() => {
+  staged.clear()
+  mockRead.mockReset()
+  mockRead.mockImplementation(async (key: string) => staged.get(key))
+  mockDelete.mockReset()
+})
+
+/** Stages a file the way the browser would, then saves it. */
+async function uploadStaged(file: File, options?: UploadOptions) {
+  const uploadId = crypto.randomUUID()
+  staged.set(
+    `uploads/${uploadId}`,
+    Buffer.from(await file.arrayBuffer())
+  )
+  return uploadFile({ uploadId, filename: file.name }, options)
+}
 
 const originalEnv = process.env
 beforeEach(() => {
@@ -58,7 +95,7 @@ describe('uploadFile', () => {
   })
 
   it('issues an id and stores the original at images/{id}.{ext}', async () => {
-    const res = await uploadFile(
+    const res = await uploadStaged(
       await imageFile('jpeg', 'IMG_0001.JPG')
     )
 
@@ -82,7 +119,7 @@ describe('uploadFile', () => {
   })
 
   it('writes every variant width as WebP, never wider than the original', async () => {
-    const res = await uploadFile(
+    const res = await uploadStaged(
       await imageFile('jpeg', 'IMG_0001.JPG')
     )
 
@@ -111,7 +148,7 @@ describe('uploadFile', () => {
     )
       .gif()
       .toBuffer()
-    const res = await uploadFile(
+    const res = await uploadStaged(
       new File([new Uint8Array(bytes)], 'loop.gif', {
         type: 'image/gif'
       })
@@ -150,7 +187,7 @@ describe('uploadFile', () => {
       .toBuffer()
 
     await expect(
-      uploadFile(
+      uploadStaged(
         new File([new Uint8Array(bytes)], 'long.gif', {
           type: 'image/gif'
         })
@@ -167,7 +204,7 @@ describe('uploadFile', () => {
       .spyOn(console, 'error')
       .mockImplementation(() => {})
 
-    const res = await uploadFile(
+    const res = await uploadStaged(
       await imageFile('jpeg', 'IMG_0001.JPG')
     )
 
@@ -188,7 +225,7 @@ describe('uploadFile', () => {
       .jpeg()
       .withMetadata({ orientation: 6 })
       .toBuffer()
-    const res = await uploadFile(
+    const res = await uploadStaged(
       new File([new Uint8Array(bytes)], 'rotated.jpg', {
         type: 'image/jpeg'
       })
@@ -198,10 +235,10 @@ describe('uploadFile', () => {
   })
 
   it('stores same-named files under different keys', async () => {
-    const first = await uploadFile(
+    const first = await uploadStaged(
       await imageFile('jpeg', 'IMG_0001.JPG')
     )
-    const second = await uploadFile(
+    const second = await uploadStaged(
       await imageFile('jpeg', 'IMG_0001.JPG')
     )
 
@@ -209,7 +246,7 @@ describe('uploadFile', () => {
   })
 
   it('takes the extension and Content-Type from the bytes, not the name or MIME type', async () => {
-    const res = await uploadFile(
+    const res = await uploadStaged(
       await imageFile('png', 'photo.jpg', 'image/jpeg')
     )
 
@@ -224,7 +261,7 @@ describe('uploadFile', () => {
   it('stores a sanitized SVG as-is, with no size minimum or variants', async () => {
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40" onload="alert(1)"><script>alert(1)</script><path d="M0 0h100v40z"/></svg>'
-    const res = await uploadFile(
+    const res = await uploadStaged(
       new File([svg], 'logo.svg', { type: 'image/svg+xml' }),
       { isSvgAllowed: true }
     )
@@ -251,7 +288,9 @@ describe('uploadFile', () => {
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 100"><path d="M0 0h10v10z"/></svg>'
     await expect(
-      uploadFile(new File([svg], 'wide.svg'), { isSvgAllowed: true })
+      uploadStaged(new File([svg], 'wide.svg'), {
+        isSvgAllowed: true
+      })
     ).rejects.toThrow(/too long and thin/)
     expect(mockPut).not.toHaveBeenCalled()
   })
@@ -260,7 +299,7 @@ describe('uploadFile', () => {
     const svg =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><path d="M0 0h10v10z"/></svg>'
     await expect(
-      uploadFile(new File([svg], 'logo.svg'))
+      uploadStaged(new File([svg], 'logo.svg'))
     ).rejects.toThrow(
       'Unsupported image format (svg); use JPEG, PNG, WebP or GIF'
     )
@@ -269,7 +308,7 @@ describe('uploadFile', () => {
 
   it('refuses an unsupported format without uploading', async () => {
     await expect(
-      uploadFile(await imageFile('tiff', 'scan.jpg'))
+      uploadStaged(await imageFile('tiff', 'scan.jpg'))
     ).rejects.toThrow('Unsupported image format (tiff)')
     expect(mockPut).not.toHaveBeenCalled()
   })
@@ -279,7 +318,7 @@ describe('uploadFile', () => {
       type: 'image/jpeg'
     })
 
-    await expect(uploadFile(file)).rejects.toThrow(
+    await expect(uploadStaged(file)).rejects.toThrow(
       'File is not a readable image'
     )
     expect(mockPut).not.toHaveBeenCalled()
@@ -287,7 +326,7 @@ describe('uploadFile', () => {
 
   it('refuses a short edge under 600 px without uploading', async () => {
     await expect(
-      uploadFile(
+      uploadStaged(
         await imageFile('jpeg', 'thumb.jpg', 'image/jpeg', {
           width: 1200,
           height: 599
@@ -299,7 +338,7 @@ describe('uploadFile', () => {
 
   it('refuses an aspect over 10:1 without uploading', async () => {
     await expect(
-      uploadFile(
+      uploadStaged(
         await imageFile('jpeg', 'banner.jpg', 'image/jpeg', {
           width: 12000,
           height: 600
@@ -311,7 +350,7 @@ describe('uploadFile', () => {
 
   it('refuses more than 40 MP without uploading', async () => {
     await expect(
-      uploadFile(
+      uploadStaged(
         await imageFile('jpeg', 'huge.jpg', 'image/jpeg', {
           width: 8000,
           height: 5001
@@ -322,13 +361,170 @@ describe('uploadFile', () => {
   })
 
   it('accepts a 600 px short edge', async () => {
-    const res = await uploadFile(
+    const res = await uploadStaged(
       await imageFile('jpeg', 'portrait.jpg', 'image/jpeg', {
         width: 600,
         height: 900
       })
     )
     expect(res.url).toMatch(/\.jpg$/)
+  })
+
+  it('stores the original under the issued upload id', async () => {
+    const res = await uploadStaged(
+      await imageFile('jpeg', 'IMG_0001.JPG')
+    )
+    const [[uploadKey]] = mockRead.mock.calls
+    expect(uploadKey).toBe(`uploads/${res.id}`)
+  })
+
+  it('deletes the staged upload after storing it', async () => {
+    const res = await uploadStaged(
+      await imageFile('jpeg', 'IMG_0001.JPG')
+    )
+    expect(mockDelete).toHaveBeenCalledWith(`uploads/${res.id}`)
+  })
+
+  it('deletes the staged upload when the image is refused', async () => {
+    await expect(
+      uploadStaged(await imageFile('tiff', 'scan.jpg'))
+    ).rejects.toThrow('Unsupported image format')
+    const [[uploadKey]] = mockRead.mock.calls
+    expect(mockDelete).toHaveBeenCalledWith(uploadKey)
+  })
+
+  it('keeps the staged upload after a storage error, for a retry', async () => {
+    mockPut.mockRejectedValueOnce(new Error('network down'))
+    const errorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {})
+    await expect(
+      uploadStaged(await imageFile('jpeg', 'IMG_0001.JPG'))
+    ).rejects.toThrow('network down')
+    expect(mockDelete).not.toHaveBeenCalled()
+    errorSpy.mockRestore()
+  })
+
+  it('refuses an upload id that is not a UUID, without reading', async () => {
+    await expect(
+      uploadFile({ uploadId: '../images/x', filename: 'a.jpg' })
+    ).rejects.toThrow('add the image again')
+    expect(mockRead).not.toHaveBeenCalled()
+  })
+
+  it('refuses an upload that is no longer in storage', async () => {
+    await expect(
+      uploadFile({
+        uploadId: crypto.randomUUID(),
+        filename: 'a.jpg'
+      })
+    ).rejects.toThrow('add the image again')
+    expect(mockPut).not.toHaveBeenCalled()
+  })
+
+  it('refuses an upload over the size limit without downloading it', async () => {
+    mockRead.mockRejectedValueOnce(
+      new StoredFileTooLargeError(MAX_UPLOAD_FILE_SIZE + 1)
+    )
+    await expect(
+      uploadFile({
+        uploadId: crypto.randomUUID(),
+        filename: 'big.jpg'
+      })
+    ).rejects.toThrow(
+      '"big.jpg" is too large. Choose a file under 10 MB'
+    )
+    expect(mockRead).toHaveBeenCalledWith(expect.any(String), {
+      maxBytes: MAX_UPLOAD_FILE_SIZE
+    })
+    expect(mockPut).not.toHaveBeenCalled()
+  })
+})
+
+describe('createImageUpload', () => {
+  beforeEach(() => {
+    mockCreateToken.mockReset()
+    mockCreateToken.mockResolvedValue('client-token')
+    mockList.mockReset()
+    jest.mocked(after).mockReset()
+  })
+
+  it('issues an id and a token scoped to uploads/{id}', async () => {
+    const res = await createImageUpload()
+
+    expect(res).toEqual({
+      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      key: `uploads/${res.id}`,
+      token: 'client-token'
+    })
+    expect(mockCreateToken).toHaveBeenCalledWith(
+      `uploads/${res.id}`,
+      {
+        maxBytes: MAX_UPLOAD_FILE_SIZE,
+        contentTypes: [
+          'image/jpeg',
+          'image/png',
+          'image/webp',
+          'image/gif'
+        ],
+        validUntil: expect.any(Number)
+      }
+    )
+  })
+
+  it('allows SVG only when asked', async () => {
+    await createImageUpload({ isSvgAllowed: true })
+    expect(mockCreateToken.mock.calls[0]?.[1].contentTypes).toContain(
+      'image/svg+xml'
+    )
+  })
+
+  it('sweeps uploads older than a day after responding', async () => {
+    mockList.mockImplementation(async function* () {
+      yield 'uploads/old'
+    })
+    const now = Date.now()
+    await createImageUpload()
+
+    const sweep = jest.mocked(after).mock
+      .calls[0]?.[0] as () => Promise<void>
+    jest.spyOn(console, 'info').mockImplementationOnce(() => {})
+    await sweep()
+    const [prefix, { uploadedBefore }] = mockList.mock.calls[0]!
+    expect(prefix).toBe('uploads/')
+    expect(uploadedBefore.getTime()).toBeLessThanOrEqual(
+      now - STALE_UPLOAD_AGE_MS + 1000
+    )
+    expect(mockDelete).toHaveBeenCalledWith('uploads/old')
+  })
+
+  it('retries a failed sweep on the next upload', async () => {
+    // past the previous test's sweep interval
+    const start = Date.now() + 60 * 60 * 1000
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(start)
+    const errorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {})
+    mockList.mockImplementationOnce(async function* () {
+      yield* []
+      throw new Error('storage down')
+    })
+    mockList.mockImplementationOnce(async function* () {
+      yield 'uploads/old'
+    })
+    const sweeps = jest.mocked(after).mock.calls
+
+    await createImageUpload()
+    await (sweeps[0]?.[0] as () => Promise<void>)()
+    nowSpy.mockReturnValue(start + 1000)
+    await createImageUpload()
+    jest.spyOn(console, 'info').mockImplementationOnce(() => {})
+    await (sweeps[1]?.[0] as () => Promise<void>)()
+
+    expect(mockList).toHaveBeenCalledTimes(2)
+    expect(mockDelete).toHaveBeenCalledWith('uploads/old')
+    nowSpy.mockRestore()
+    errorSpy.mockRestore()
   })
 })
 

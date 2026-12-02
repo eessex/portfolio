@@ -5,7 +5,7 @@ import { uploadFile } from '@/lib/images/upload'
 import { editSiteSettings } from '@/lib/site-settings/actions'
 import { generateSiteIcons } from '@/lib/site-settings/icons'
 import { ICON_VERSION } from '@/lib/site-settings/util'
-import { formDataFromObject, mockFile } from '@/test/helpers'
+import { formDataFromObject } from '@/test/helpers'
 
 jest.mock('next/cache')
 
@@ -581,19 +581,20 @@ describe('editSiteSettings', () => {
       mockSql.mockResolvedValue([])
       // stops the save right after the call under test
       jest.mocked(uploadFile).mockRejectedValueOnce(new Error('stop'))
-      const file = mockFile('logo.svg', 1024, 'image/svg+xml')
+      const uploadId = '9b2f6c1e-3d4a-4b5c-8d6e-7f8091a2b3c4'
 
       const res = await editSiteSettings(
         formDataFromObject({
           ...validFields,
-          [`${prefix}.file`]: file
+          [`${prefix}.uploadId`]: uploadId,
+          [`${prefix}.uploadFilename`]: 'logo.svg'
         }),
         validFields.id
       )
 
       expect(res?.ok).toBe(false)
       expect(uploadFile).toHaveBeenCalledWith(
-        expect.objectContaining({ name: 'logo.svg' }),
+        { uploadId, filename: 'logo.svg' },
         options
       )
     })

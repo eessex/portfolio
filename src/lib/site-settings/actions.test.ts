@@ -14,6 +14,10 @@ jest.mock('@/lib/images/upload', () => ({
   deleteImageFile: jest.fn()
 }))
 
+jest.mock('@/lib/images/refresh-variants', () => ({
+  scheduleVariantRefresh: jest.fn()
+}))
+
 jest.mock('@/lib/site-settings/icons', () => ({
   generateSiteIcons: jest.fn()
 }))

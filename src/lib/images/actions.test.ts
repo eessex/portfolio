@@ -12,8 +12,10 @@ import {
   createImageFixture,
   imageFixture
 } from '@/lib/images/fixtures'
+import { scheduleVariantRefresh } from '@/lib/images/refresh-variants'
 import type { CreateImage, Image } from '@/lib/images/schemas/db'
 import { deleteImageFile, uploadFile } from '@/lib/images/upload'
+import { VARIANT_VERSION } from '@/lib/images/util'
 import { formDataFromObject, mockFile } from '@/test/helpers'
 
 jest.mock('@/lib/images/upload', () => ({
@@ -21,8 +23,13 @@ jest.mock('@/lib/images/upload', () => ({
   deleteImageFile: jest.fn()
 }))
 
+jest.mock('@/lib/images/refresh-variants', () => ({
+  scheduleVariantRefresh: jest.fn()
+}))
+
 const deleteImageFileMock = deleteImageFile as jest.Mock
 const uploadFileMock = uploadFile as jest.Mock
+const scheduleVariantRefreshMock = jest.mocked(scheduleVariantRefresh)
 
 const UPLOAD_ID = '9b2f6c1e-3d4a-4b5c-8d6e-7f8091a2b3c4'
 
@@ -105,6 +112,60 @@ describe('Image Actions', () => {
       )
       expect(updateTag).toHaveBeenCalledWith('images')
       expect(mockSql).toHaveBeenCalledTimes(2)
+    })
+
+    it('refreshes older variants after saving', async () => {
+      const staleRow = {
+        ...imageFixture,
+        format: 'jpeg',
+        variant_version: 1
+      }
+      mockSql
+        .mockResolvedValueOnce([staleRow])
+        .mockResolvedValueOnce([staleRow])
+
+      await editImage(
+        formDataFromObject(imageFixture),
+        imageFixture.id
+      )
+
+      expect(scheduleVariantRefreshMock).toHaveBeenCalledWith({
+        id: imageFixture.id,
+        format: 'jpeg'
+      })
+    })
+
+    it('skips the refresh when the save fails', async () => {
+      mockSql
+        .mockResolvedValueOnce([
+          { ...imageFixture, format: 'jpeg', variant_version: 1 }
+        ])
+        .mockRejectedValueOnce(new Error('DB error'))
+
+      await editImage(
+        formDataFromObject(imageFixture),
+        imageFixture.id
+      )
+
+      expect(scheduleVariantRefreshMock).not.toHaveBeenCalled()
+    })
+
+    it('leaves current variants alone on save', async () => {
+      const row = {
+        ...imageFixture,
+        format: 'jpeg',
+        variant_version: VARIANT_VERSION
+      }
+      mockSql
+        .mockResolvedValueOnce([row])
+        .mockResolvedValueOnce([row])
+
+      await editImage(
+        formDataFromObject(imageFixture),
+        imageFixture.id
+      )
+
+      expect(scheduleVariantRefreshMock).not.toHaveBeenCalled()
     })
 
     it('merges submitted fields with the existing image on update', async () => {

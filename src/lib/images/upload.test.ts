@@ -12,7 +12,9 @@ import {
   MAX_UPLOAD_FILE_SIZE,
   STALE_UPLOAD_AGE_MS,
   VARIANT_VERSION,
-  VARIANT_WIDTHS
+  VARIANT_VERSIONS,
+  VARIANT_WIDTHS,
+  variantWidths
 } from '@/lib/images/util'
 import { StoredFileTooLargeError } from '@/lib/storage/types'
 
@@ -563,18 +565,37 @@ describe('deleteImageFile', () => {
     expect(mockDelete).not.toHaveBeenCalled()
   })
 
-  it("deletes a row's own variant version", async () => {
+  it('deletes every known variant version', async () => {
     await deleteImageFile({
       id,
       format: 'png',
-      variantVersion: 2,
+      variantVersion: VARIANT_VERSION,
       url: 'https://anywhere.example/old.png'
     })
-    for (const width of VARIANT_WIDTHS) {
-      expect(mockDelete).toHaveBeenCalledWith(
-        `images/${id}_v2_${width}.webp`
-      )
+    for (const version of VARIANT_VERSIONS) {
+      for (const width of variantWidths(version)) {
+        expect(mockDelete).toHaveBeenCalledWith(
+          `images/${id}_v${version}_${width}.webp`
+        )
+      }
     }
+    // v1 had no 192
+    expect(mockDelete).not.toHaveBeenCalledWith(
+      `images/${id}_v1_192.webp`
+    )
+  })
+
+  it("deletes a newer row's unknown version too", async () => {
+    const newer = VARIANT_VERSION + 1
+    await deleteImageFile({
+      id,
+      format: 'png',
+      variantVersion: newer,
+      url: 'https://anywhere.example/old.png'
+    })
+    expect(mockDelete).toHaveBeenCalledWith(
+      `images/${id}_v${newer}_640.webp`
+    )
   })
 
   it('logs storage errors instead of throwing', async () => {

@@ -1,10 +1,15 @@
 import {
+  DEVICE_SIZES,
   formatMegabytes,
+  hasStaleVariants,
   hasVariants,
+  IMAGE_SIZES,
   imageAspect,
   imageVariantUrl,
   ogImage,
-  rasterUploadFormat
+  rasterUploadFormat,
+  VARIANT_VERSION,
+  VARIANT_WIDTHS
 } from '@/lib/images/util'
 
 describe('formatMegabytes', () => {
@@ -65,6 +70,43 @@ describe('hasVariants', () => {
       false
     )
   })
+
+  it("leaves a newer version's widths to the optimizer", () => {
+    expect(
+      hasVariants({
+        url: original,
+        format: 'jpeg',
+        variantVersion: VARIANT_VERSION + 1
+      })
+    ).toBe(false)
+  })
+})
+
+describe('VARIANT_WIDTHS', () => {
+  // a size change needs a new variant version
+  it("matches next/image's sizes", () => {
+    expect(VARIANT_WIDTHS).toEqual([...IMAGE_SIZES, ...DEVICE_SIZES])
+  })
+})
+
+describe('hasStaleVariants', () => {
+  it('is only for raster rows with an older variant version', () => {
+    expect(
+      hasStaleVariants({ format: 'jpeg', variantVersion: 1 })
+    ).toBe(true)
+    expect(
+      hasStaleVariants({
+        format: 'jpeg',
+        variantVersion: VARIANT_VERSION
+      })
+    ).toBe(false)
+    // never written: left to the backfill
+    expect(hasStaleVariants({ format: 'jpeg' })).toBe(false)
+    expect(hasStaleVariants({ variantVersion: 1 })).toBe(false)
+    expect(
+      hasStaleVariants({ format: 'svg', variantVersion: 1 })
+    ).toBe(false)
+  })
 })
 
 describe('imageVariantUrl', () => {
@@ -83,6 +125,19 @@ describe('imageVariantUrl', () => {
   it('caps at the largest variant', () => {
     expect(imageVariantUrl(original, 3840, 1)).toBe(
       'https://store.example/images/abc_v1_1600.webp'
+    )
+  })
+
+  it("rounds up to the row's own version's widths", () => {
+    expect(imageVariantUrl(original, 192, 2)).toBe(
+      'https://store.example/images/abc_v2_192.webp'
+    )
+    expect(imageVariantUrl(original, 100, 2)).toBe(
+      'https://store.example/images/abc_v2_192.webp'
+    )
+    // v1 has no 192
+    expect(imageVariantUrl(original, 192, 1)).toBe(
+      'https://store.example/images/abc_v1_256.webp'
     )
   })
 

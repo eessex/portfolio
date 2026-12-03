@@ -6,6 +6,7 @@ import sharp from 'sharp'
 
 import {
   MAX_ANIMATION_PIXELS,
+  VARIANT_QUALITY,
   VARIANT_VERSION,
   VARIANT_WIDTHS
 } from '@/lib/images/util'
@@ -51,7 +52,7 @@ export async function generateImageVariants(
     })
       .autoOrient()
       .resize({ width, withoutEnlargement: true })
-      .webp({ quality: 80 })
+      .webp({ quality: VARIANT_QUALITY })
       .toBuffer()
     await storage.put(
       imageVariantKey(id, width, VARIANT_VERSION),

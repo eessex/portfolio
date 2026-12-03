@@ -11,6 +11,7 @@ import {
   saveItemFromFields
 } from '@/lib/form-action'
 import { fetchImagesByIds } from '@/lib/images/data'
+import { scheduleVariantRefresh } from '@/lib/images/refresh-variants'
 import {
   aspectSchema,
   type CreateImage,
@@ -24,7 +25,11 @@ import {
   uploadFile,
   type UploadOptions
 } from '@/lib/images/upload'
-import { imageAspect } from '@/lib/images/util'
+import {
+  hasStaleVariants,
+  IMAGE_CACHE_TAGS,
+  imageAspect
+} from '@/lib/images/util'
 import { MAX_STRING_LENGTH_SHORT } from '@/lib/schemas/primitives'
 import { formatDbResponseForClient } from '@/lib/util'
 
@@ -34,11 +39,7 @@ import { formatDbResponseForClient } from '@/lib/util'
  * not just the images list.
  */
 function invalidateImageTags() {
-  updateTag('images')
-  updateTag('releases')
-  updateTag('events')
-  updateTag('projects')
-  updateTag('settings')
+  for (const tag of IMAGE_CACHE_TAGS) updateTag(tag)
 }
 
 export async function editImage(formData: FormData, id?: string) {
@@ -265,6 +266,9 @@ async function updateImage(image: CreateImage, id: string) {
     `
     const row = rows[0]
     if (!row) throw new Error('Failed to update image.')
+    if (existingImage?.format && hasStaleVariants(existingImage)) {
+      scheduleVariantRefresh({ id, format: existingImage.format })
+    }
     return formatDbResponseForClient(row, imageSchema)
   } catch (cause) {
     throw new Error('Failed to update image.', { cause })

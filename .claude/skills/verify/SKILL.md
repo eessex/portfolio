@@ -17,7 +17,7 @@ their actual results, and say explicitly if one failed or was skipped.
   and the shared helpers in `src/test/helpers.ts` (`mockFile`,
   `formDataFromObject`).
 - Run tests related to the change first:
-  `NODE_OPTIONS=--no-deprecation npx jest src/lib/<domain>/`
+  `NODE_OPTIONS=--no-deprecation pnpm exec jest src/lib/<domain>/`
 - Run the full suite (`pnpm test`) when the change touches shared
   code: `src/lib/schemas/`, `src/lib/util.ts`, `src/lib/strings.ts`,
   `src/lib/types.ts`, or anything imported across domains.

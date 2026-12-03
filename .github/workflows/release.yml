@@ -139,7 +139,7 @@ jobs:
             pnpm typecheck
             pnpm lint
             pnpm test:quiet
-            npm pkg set version="$version"
+            pnpm pkg set version="$version"
             git commit -am "chore(release): v$version"
             git push origin HEAD:main && pushed=1 && break
           done

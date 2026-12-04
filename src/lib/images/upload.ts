@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { after } from 'next/server'
 import sharp, { type Metadata } from 'sharp'
 
-import { assertAuthed } from '@/lib/auth/guard'
+import { assertAuthed, requireAuth } from '@/lib/auth/guard'
 import { sanitizeSvg } from '@/lib/images/sanitize-svg'
 import type { ImageFormat } from '@/lib/images/schemas/db'
 import {
@@ -159,11 +159,22 @@ const UPLOAD_NOT_FOUND_MESSAGE =
  * Issues an image id and a token for the browser to upload its file to
  * `uploads/{id}`, so the bytes never pass through a function. The
  * token caps the size and types; the save re-checks the file anyway.
+ * A signed-out caller gets a message back rather than a throw, since
+ * production hides a thrown action's message.
  */
 export async function createImageUpload({
   isSvgAllowed = false
-}: UploadOptions = {}) {
-  await assertAuthed()
+}: UploadOptions = {}): Promise<
+  | { ok: true; id: string; key: string; token: string }
+  | { ok: false; message: string }
+> {
+  const denied = await requireAuth()
+  if (denied) {
+    return {
+      ok: false,
+      message: denied.message ?? 'You must be signed in to upload'
+    }
+  }
 
   const id = crypto.randomUUID()
   const key = imageUploadKey(id)
@@ -174,10 +185,12 @@ export async function createImageUpload({
     validUntil: Date.now() + UPLOAD_TOKEN_TTL_MS
   })
   after(sweepStaleUploads)
-  return { id, key, token }
+  return { ok: true, id, key, token }
 }
 
 const SWEEP_INTERVAL_MS = 10 * 60 * 1000
+// keys per delete request
+const SWEEP_BATCH_SIZE = 100
 let lastSweepAt = 0
 let isSweeping = false
 
@@ -189,13 +202,20 @@ async function sweepStaleUploads() {
   try {
     const storage = storageAdapter()
     let count = 0
+    let batch: string[] = []
     for await (const key of storage.list(
       `${IMAGE_UPLOAD_PATH_PREFIX}/`,
       { uploadedBefore: new Date(now - STALE_UPLOAD_AGE_MS) }
     )) {
-      await storage.delete(key)
-      count++
+      batch.push(key)
+      if (batch.length >= SWEEP_BATCH_SIZE) {
+        await storage.delete(batch)
+        count += batch.length
+        batch = []
+      }
     }
+    await storage.delete(batch)
+    count += batch.length
     if (count) console.info('Deleted stale uploads:', { count })
     // only on success, so a failed sweep is retried by the next upload
     lastSweepAt = now
@@ -383,10 +403,10 @@ export async function deleteImageFile(image: {
       // upload may have written the current one unrecorded
       const versions = new Set(VARIANT_VERSIONS)
       if (image.variantVersion) versions.add(image.variantVersion)
-      await Promise.all(
+      await storage.delete(
         [...versions].flatMap((version) =>
           variantWidths(version).map((width) =>
-            storage.delete(imageVariantKey(image.id, width, version))
+            imageVariantKey(image.id, width, version)
           )
         )
       )

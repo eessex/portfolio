@@ -383,6 +383,31 @@ describe('uploadFile', () => {
     expect(uploadKey).toBe(`uploads/${res.id}`)
   })
 
+  it('keeps the staged upload, so a failed save can be retried', async () => {
+    const file = await imageFile('jpeg', 'IMG_0001.JPG')
+    const uploadId = crypto.randomUUID()
+    staged.set(
+      `uploads/${uploadId}`,
+      Buffer.from(await file.arrayBuffer())
+    )
+
+    await uploadFile({ uploadId, filename: file.name })
+    const retried = await uploadFile({
+      uploadId,
+      filename: file.name
+    })
+
+    expect(retried.id).toBe(uploadId)
+    expect(mockDelete).not.toHaveBeenCalledWith(`uploads/${uploadId}`)
+    // the retry rewrites the same original rather than failing on it
+    expect(mockPut).toHaveBeenCalledWith(
+      `images/${uploadId}.jpg`,
+      expect.any(Buffer),
+      'image/jpeg',
+      { isOverwriteAllowed: true }
+    )
+  })
+
   it('keeps the staged upload after storing it, for a resubmit', async () => {
     const res = await uploadStaged(
       await imageFile('jpeg', 'IMG_0001.JPG')
@@ -459,6 +484,19 @@ describe('uploadFile', () => {
   })
 })
 
+describe('deleteStagedUpload', () => {
+  it('logs a failed delete instead of throwing', async () => {
+    mockDelete.mockRejectedValueOnce(new Error('network'))
+    const errorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {})
+    await expect(
+      deleteStagedUpload(crypto.randomUUID())
+    ).resolves.toBeUndefined()
+    errorSpy.mockRestore()
+  })
+})
+
 describe('createImageUpload', () => {
   beforeEach(() => {
     mockCreateToken.mockReset()
@@ -469,8 +507,10 @@ describe('createImageUpload', () => {
 
   it('issues an id and a token scoped to uploads/{id}', async () => {
     const res = await createImageUpload()
+    if (!res.ok) throw new Error(res.message)
 
     expect(res).toEqual({
+      ok: true,
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       key: `uploads/${res.id}`,
       token: 'client-token'
@@ -497,9 +537,13 @@ describe('createImageUpload', () => {
     )
   })
 
-  it('sweeps uploads older than a day after responding', async () => {
+  it('sweeps stale uploads after responding, in batched deletes', async () => {
+    const old = Array.from(
+      { length: 150 },
+      (_, i) => `uploads/old-${i}`
+    )
     mockList.mockImplementation(async function* () {
-      yield 'uploads/old'
+      yield* old
     })
     const now = Date.now()
     await createImageUpload()
@@ -513,7 +557,10 @@ describe('createImageUpload', () => {
     expect(uploadedBefore.getTime()).toBeLessThanOrEqual(
       now - STALE_UPLOAD_AGE_MS + 1000
     )
-    expect(mockDelete).toHaveBeenCalledWith('uploads/old')
+    expect(mockDelete.mock.calls).toEqual([
+      [old.slice(0, 100)],
+      [old.slice(100)]
+    ])
   })
 
   it('retries a failed sweep on the next upload', async () => {
@@ -540,7 +587,7 @@ describe('createImageUpload', () => {
     await (sweeps[1]?.[0] as () => Promise<void>)()
 
     expect(mockList).toHaveBeenCalledTimes(2)
-    expect(mockDelete).toHaveBeenCalledWith('uploads/old')
+    expect(mockDelete).toHaveBeenCalledWith(['uploads/old'])
     nowSpy.mockRestore()
     errorSpy.mockRestore()
   })
@@ -551,6 +598,10 @@ describe('deleteImageFile', () => {
 
   const id = '3fa85f64-5717-4562-b3fc-2c963f66afa6'
 
+  // variants go in one batched call
+  const deletedKeys = () =>
+    mockDelete.mock.calls.flatMap(([keys]) => keys as string[])
+
   it('deletes the original derived from the id and format', async () => {
     await deleteImageFile({
       id,
@@ -558,11 +609,13 @@ describe('deleteImageFile', () => {
       url: 'https://anywhere.example/old.png'
     })
     expect(mockDelete).toHaveBeenCalledWith(`images/${id}.png`)
-    for (const width of VARIANT_WIDTHS) {
-      expect(mockDelete).toHaveBeenCalledWith(
-        `images/${id}_v${VARIANT_VERSION}_${width}.webp`
+    expect(deletedKeys()).toEqual(
+      expect.arrayContaining(
+        VARIANT_WIDTHS.map(
+          (width) => `images/${id}_v${VARIANT_VERSION}_${width}.webp`
+        )
       )
-    }
+    )
   })
 
   it('deletes an older row by its stored url on the active provider', async () => {
@@ -588,17 +641,16 @@ describe('deleteImageFile', () => {
       variantVersion: VARIANT_VERSION,
       url: 'https://anywhere.example/old.png'
     })
+    const keys = deletedKeys()
     for (const version of VARIANT_VERSIONS) {
       for (const width of variantWidths(version)) {
-        expect(mockDelete).toHaveBeenCalledWith(
+        expect(keys).toContain(
           `images/${id}_v${version}_${width}.webp`
         )
       }
     }
     // v1 had no 192
-    expect(mockDelete).not.toHaveBeenCalledWith(
-      `images/${id}_v1_192.webp`
-    )
+    expect(keys).not.toContain(`images/${id}_v1_192.webp`)
   })
 
   it("deletes a newer row's unknown version too", async () => {
@@ -609,9 +661,7 @@ describe('deleteImageFile', () => {
       variantVersion: newer,
       url: 'https://anywhere.example/old.png'
     })
-    expect(mockDelete).toHaveBeenCalledWith(
-      `images/${id}_v${newer}_640.webp`
-    )
+    expect(deletedKeys()).toContain(`images/${id}_v${newer}_640.webp`)
   })
 
   it('logs storage errors instead of throwing', async () => {

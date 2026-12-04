@@ -39,11 +39,26 @@ export function acceptedFormatsText(isSvgAllowed = false) {
 // The browser uploads straight to storage, so no function body cap applies
 export const MAX_UPLOAD_FILE_SIZE = 10 * 1000 * 1000
 
-/** How long a client upload token stays valid. */
-export const UPLOAD_TOKEN_TTL_MS = 10 * 60 * 1000
+/**
+ * How long a client upload token stays valid. Every part of a
+ * multipart upload is authorised with it, so it covers a slow link:
+ * 10 MB in an hour is ~22 kbps.
+ */
+export const UPLOAD_TOKEN_TTL_MS = 60 * 60 * 1000
 
-/** Staged uploads no save picked up are deleted after this. */
-export const STALE_UPLOAD_AGE_MS = 24 * 60 * 60 * 1000
+/**
+ * Staged uploads no save picked up are deleted after this, and a
+ * retried save reuses an upload's row only this long after it was
+ * inserted. A form left open longer has to add its new images again.
+ */
+export const STALE_UPLOAD_AGE_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * A page loaded before direct upload still posts the file itself; this
+ * cap lets the save reach the action and ask for a reload. Vercel caps
+ * a function body at ~4.5 MB anyway.
+ */
+export const SERVER_ACTION_BODY_SIZE_LIMIT = '4.5mb'
 
 /** Above this, the browser uploads in parallel parts. */
 export const MULTIPART_UPLOAD_SIZE = 5 * 1000 * 1000

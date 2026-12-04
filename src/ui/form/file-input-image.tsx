@@ -22,10 +22,16 @@ import {
 import styles from '@/ui/form/form.module.scss'
 import type { InputProps } from '@/ui/form/input'
 import { Input } from '@/ui/form/input'
-import { uploadImageFile } from '@/ui/images/direct-upload'
+import {
+  ImageUploadError,
+  uploadImageFile
+} from '@/ui/images/direct-upload'
 import { useNamePrefix } from '@/ui/item-picker/name-prefix'
 
-/** Marks a file input whose picked file has no upload id yet; see `Form`. */
+/**
+ * Marks a file input whose picked file has no upload id yet (still
+ * being read, or uploading); see `Form`.
+ */
 export const UPLOADING_ATTRIBUTE = 'data-uploading'
 
 export function FileInputImage({
@@ -84,8 +90,9 @@ export function FileInputImage({
   } | null>(null)
   const namePrefix = useNamePrefix()
   const isUploading = progress !== null
-  // from selection, not upload start: the preview check runs first
-  const isBusy = file !== null && uploadId === null
+  // from the pick, not just the upload: until the id arrives the form
+  // has nothing to submit for this file
+  const isBusy = !!file && !uploadId
   // A file input's value can only be cleared via the live DOM node
   // (React can't set it), so keep a ref to reset it when the preview is
   // cleared, otherwise the input keeps showing the old filename.
@@ -142,7 +149,9 @@ export function FileInputImage({
         if (controller.signal.aborted) return
         console.error('Image upload failed:', err)
         onError(
-          `"${selectedFile.name}" couldn't be uploaded. Check your connection and choose it again.`
+          err instanceof ImageUploadError
+            ? err.message
+            : `"${selectedFile.name}" couldn't be uploaded. Check your connection and choose it again.`
         )
       }
     )

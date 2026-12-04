@@ -8,7 +8,10 @@ import {
 import { MAX_UPLOAD_FILE_SIZE } from '@/lib/images/util'
 import { mockFile } from '@/test/helpers'
 import { FileInputImage } from '@/ui/form/file-input-image'
-import { uploadImageFile } from '@/ui/images/direct-upload'
+import {
+  ImageUploadError,
+  uploadImageFile
+} from '@/ui/images/direct-upload'
 
 const uploadImageFileMock = jest.mocked(uploadImageFile)
 
@@ -465,6 +468,54 @@ describe('FileInputImage', () => {
       expect(hiddenValue(container, 'uploadId')).toBeUndefined()
       expect(onChange).toHaveBeenLastCalledWith('', undefined, true)
       errorSpy.mockRestore()
+    })
+
+    it('shows an upload refusal as-is, not as a connection problem', async () => {
+      uploadImageFileMock.mockRejectedValueOnce(
+        new ImageUploadError(
+          '"cat.jpg" couldn\'t be uploaded: You must be signed in.'
+        )
+      )
+      const errorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+      render(<FileInputImage label='Upload new image' />)
+
+      fireEvent.change(screen.getByLabelText(/upload new image/i), {
+        target: { files: [mockFile('cat.jpg')] }
+      })
+
+      await screen.findByText(/you must be signed in/i)
+      expect(
+        screen.queryByText(/check your connection/i)
+      ).not.toBeInTheDocument()
+      errorSpy.mockRestore()
+    })
+
+    it('reports busy from the pick, before the preview has loaded', () => {
+      // never loads, so the upload never starts
+      global.Image = class {
+        onload = null
+        onerror = null
+        set src(_value: string) {}
+      } as unknown as typeof Image
+      const onBusyChange = jest.fn()
+      const { container } = render(
+        <FileInputImage
+          label='Upload new image'
+          onBusyChange={onBusyChange}
+        />
+      )
+
+      fireEvent.change(screen.getByLabelText(/upload new image/i), {
+        target: { files: [mockFile('cat.jpg')] }
+      })
+
+      expect(onBusyChange).toHaveBeenLastCalledWith(true)
+      expect(
+        container.querySelector('[data-uploading]')
+      ).not.toBeNull()
+      expect(uploadImageFileMock).not.toHaveBeenCalled()
     })
 
     it('does not upload a file the checks refuse', () => {

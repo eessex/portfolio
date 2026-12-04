@@ -1,26 +1,24 @@
 /** @jest-environment node */
-import { BlobNotFoundError, head, list } from '@vercel/blob'
+import { BlobNotFoundError, del, head, list } from '@vercel/blob'
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client'
 
 import { createBlobAdapter } from '@/lib/storage/blob'
 import { StoredFileTooLargeError } from '@/lib/storage/types'
 
-jest.mock('@vercel/blob', () => {
-  class BlobNotFoundError extends Error {}
-  return {
-    BlobNotFoundError,
-    del: jest.fn(),
-    head: jest.fn(),
-    list: jest.fn(),
-    put: jest.fn()
-  }
-})
+jest.mock('@vercel/blob', () => ({
+  ...jest.requireActual('@vercel/blob'),
+  del: jest.fn(),
+  head: jest.fn(),
+  list: jest.fn(),
+  put: jest.fn()
+}))
 jest.mock('@vercel/blob/client', () => ({
   generateClientTokenFromReadWriteToken: jest.fn(
     async () => 'client-token'
   )
 }))
 
+const delMock = jest.mocked(del)
 const headMock = jest.mocked(head)
 const listMock = jest.mocked(list)
 const fetchMock = jest.spyOn(global, 'fetch')
@@ -31,6 +29,7 @@ beforeEach(() => {
     ...originalEnv,
     BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_store_secret'
   }
+  delMock.mockReset()
   headMock.mockReset()
   fetchMock.mockReset()
 })
@@ -38,42 +37,95 @@ afterEach(() => {
   process.env = originalEnv
 })
 
-function headResult(size: number) {
-  return {
-    size,
-    url: 'https://store.public.blob.vercel-storage.com/uploads/a'
-  } as Awaited<ReturnType<typeof head>>
-}
-
 describe('read', () => {
+  const url = 'https://store.public.blob.vercel-storage.com/uploads/a'
+  const blobAt = (size = 3) =>
+    ({ url, size }) as Awaited<ReturnType<typeof head>>
+
+  beforeEach(() => {
+    headMock.mockResolvedValue(blobAt())
+  })
+
   it("returns a file's bytes", async () => {
-    headMock.mockResolvedValueOnce(headResult(3))
     fetchMock.mockResolvedValueOnce(new Response('abc'))
 
     const bytes = await createBlobAdapter().read('uploads/a')
 
     expect(bytes?.toString()).toBe('abc')
+    expect(headMock).toHaveBeenCalledWith('uploads/a')
+    expect(fetchMock).toHaveBeenCalledWith(url, { cache: 'no-store' })
   })
 
-  it('returns undefined when no file is at the key', async () => {
+  it('returns undefined when the API has no file at the key', async () => {
     headMock.mockRejectedValueOnce(new BlobNotFoundError())
+
+    await expect(
+      createBlobAdapter().read('uploads/a')
+    ).resolves.toBeUndefined()
+    // the CDN may still serve a deleted file
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('returns undefined when the file goes before the download', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response('Not found', { status: 404 })
+    )
 
     await expect(
       createBlobAdapter().read('uploads/a')
     ).resolves.toBeUndefined()
   })
 
-  it('refuses a file over maxBytes without downloading it', async () => {
-    headMock.mockResolvedValueOnce(headResult(11))
+  it('throws on another failed lookup', async () => {
+    headMock.mockRejectedValueOnce(new Error('Blob API down'))
+
+    await expect(
+      createBlobAdapter().read('uploads/a')
+    ).rejects.toThrow('Blob API down')
+  })
+
+  it('refuses a file the API sizes over maxBytes without downloading it', async () => {
+    headMock.mockResolvedValueOnce(blobAt(11))
+
+    await expect(
+      createBlobAdapter().read('uploads/a', { maxBytes: 10 })
+    ).rejects.toEqual(new StoredFileTooLargeError(11))
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('throws on another failed response', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 503 }))
+
+    await expect(
+      createBlobAdapter().read('uploads/a')
+    ).rejects.toThrow('Failed to read uploads/a: 503')
+  })
+
+  it('refuses a file declared over maxBytes', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response('0123456789a', {
+        headers: { 'content-length': '11' }
+      })
+    )
+
+    await expect(
+      createBlobAdapter().read('uploads/a', { maxBytes: 10 })
+    ).rejects.toEqual(new StoredFileTooLargeError(11))
+  })
+
+  it('refuses a body over maxBytes whatever its declared size', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response('0123456789a', {
+        headers: { 'content-length': '3' }
+      })
+    )
 
     await expect(
       createBlobAdapter().read('uploads/a', { maxBytes: 10 })
     ).rejects.toBeInstanceOf(StoredFileTooLargeError)
-    expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('stops a download that runs past maxBytes despite its metadata', async () => {
-    headMock.mockResolvedValueOnce(headResult(3))
+  it('stops an endless body once past maxBytes', async () => {
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
         controller.enqueue(new Uint8Array(8))
@@ -86,15 +138,26 @@ describe('read', () => {
     ).rejects.toBeInstanceOf(StoredFileTooLargeError)
   })
 
-  it('refuses a declared length over maxBytes', async () => {
-    headMock.mockResolvedValueOnce(headResult(3))
-    fetchMock.mockResolvedValueOnce(
-      new Response('abc', { headers: { 'content-length': '11' } })
-    )
+  it('reads a body within maxBytes', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('0123456789'))
 
-    await expect(
-      createBlobAdapter().read('uploads/a', { maxBytes: 10 })
-    ).rejects.toBeInstanceOf(StoredFileTooLargeError)
+    const bytes = await createBlobAdapter().read('uploads/a', {
+      maxBytes: 10
+    })
+
+    expect(bytes?.toString()).toBe('0123456789')
+  })
+})
+
+describe('delete', () => {
+  it('deletes several files in one request', async () => {
+    await createBlobAdapter().delete(['uploads/a', 'uploads/b'])
+    expect(delMock).toHaveBeenCalledWith(['uploads/a', 'uploads/b'])
+  })
+
+  it('makes no request for an empty batch', async () => {
+    await createBlobAdapter().delete([])
+    expect(delMock).not.toHaveBeenCalled()
   })
 })
 

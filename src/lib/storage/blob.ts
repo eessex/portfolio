@@ -40,6 +40,8 @@ export function createBlobAdapter(): StorageAdapter {
     },
 
     async read(key, options) {
+      // the API, not the CDN, says whether it exists: the CDN can
+      // still serve a deleted file, e.g. a used-up staged upload
       let blob
       try {
         blob = await head(key)
@@ -47,19 +49,32 @@ export function createBlobAdapter(): StorageAdapter {
         if (err instanceof BlobNotFoundError) return undefined
         throw err
       }
-      if (options?.maxBytes && blob.size > options.maxBytes) {
+      const maxBytes = options?.maxBytes
+      if (maxBytes && blob.size > maxBytes) {
         throw new StoredFileTooLargeError(blob.size)
       }
       // no-store: a just-written file must not come from a cache
       const res = await fetch(blob.url, { cache: 'no-store' })
+      if (res.status === 404) {
+        await res.body?.cancel()
+        return undefined
+      }
       if (!res.ok) {
+        await res.body?.cancel()
         throw new Error(`Failed to read ${key}: ${res.status}`)
       }
-      return readBody(res, options?.maxBytes)
+      if (!maxBytes) return Buffer.from(await res.arrayBuffer())
+      const declared = Number(res.headers.get('content-length'))
+      if (declared > maxBytes) {
+        await res.body?.cancel()
+        throw new StoredFileTooLargeError(declared)
+      }
+      return readCapped(res, maxBytes)
     },
 
-    async delete(key) {
-      await del(key)
+    async delete(keys) {
+      if (Array.isArray(keys) && !keys.length) return
+      await del(keys)
     },
 
     async *list(prefix, options) {
@@ -92,25 +107,18 @@ export function createBlobAdapter(): StorageAdapter {
   }
 }
 
-/** The body's bytes, stopping once past `maxBytes` whatever `head` said. */
-async function readBody(
-  res: Response,
-  maxBytes: number | undefined
-): Promise<Buffer> {
-  const declared = Number(res.headers.get('content-length'))
-  if (maxBytes && declared > maxBytes) {
-    await res.body?.cancel()
-    throw new StoredFileTooLargeError(declared)
-  }
+/** The body, stopping as soon as it passes `maxBytes`. */
+async function readCapped(res: Response, maxBytes: number) {
   if (!res.body) return Buffer.alloc(0)
   const reader = res.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
   for (;;) {
-    const { done: isDone, value } = await reader.read()
-    if (isDone) break
+    const chunk = await reader.read()
+    if (chunk.done) break
+    const { value } = chunk
     size += value.byteLength
-    if (maxBytes && size > maxBytes) {
+    if (size > maxBytes) {
       await reader.cancel()
       throw new StoredFileTooLargeError(size)
     }

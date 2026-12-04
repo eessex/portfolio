@@ -8,18 +8,31 @@ import {
   resolveOrderedImageIds,
   saveImageFromFields
 } from '@/lib/images/actions'
+import { fetchImageById } from '@/lib/images/data'
 import {
   createImageFixture,
   imageFixture
 } from '@/lib/images/fixtures'
 import type { CreateImage, Image } from '@/lib/images/schemas/db'
-import { deleteImageFile, uploadFile } from '@/lib/images/upload'
+import {
+  deleteImageFile,
+  discardStagedUpload,
+  uploadFile
+} from '@/lib/images/upload'
 import { formDataFromObject, mockFile } from '@/test/helpers'
 
 jest.mock('@/lib/images/upload', () => ({
   uploadFile: jest.fn(),
-  deleteImageFile: jest.fn()
+  deleteImageFile: jest.fn(),
+  discardStagedUpload: jest.fn()
 }))
+// the retry lookup; most tests save a fresh upload
+jest.mock('@/lib/images/data', () => ({
+  ...jest.requireActual('@/lib/images/data'),
+  fetchImageById: jest.fn()
+}))
+const fetchImageByIdMock = jest.mocked(fetchImageById)
+const discardStagedUploadMock = jest.mocked(discardStagedUpload)
 
 const deleteImageFileMock = deleteImageFile as jest.Mock
 const uploadFileMock = uploadFile as jest.Mock
@@ -211,6 +224,83 @@ describe('Image Actions', () => {
           uploadedFixture.contentHash
         ])
       )
+    })
+
+    it('upserts on the id and then discards the staged file', async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql.mockResolvedValueOnce([imageFixture])
+
+      await editImage(
+        formDataFromObject({
+          ...createImageFixture,
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'uploaded-image.jpg'
+        })
+      )
+
+      const query = (
+        mockSql.mock.calls[0]?.[0] as unknown as string[]
+      ).join('')
+      expect(query).toContain('ON CONFLICT (id) DO UPDATE')
+      expect(discardStagedUploadMock).toHaveBeenCalledWith(
+        uploadedFixture.id
+      )
+    })
+
+    it('keeps the staged file when the save is refused, so it can be retried', async () => {
+      uploadFileMock.mockResolvedValueOnce({
+        ...uploadedFixture,
+        width: 12000,
+        height: 600
+      })
+
+      await editImage(
+        formDataFromObject({
+          ...createImageFixture,
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'banner.jpg'
+        })
+      )
+
+      expect(discardStagedUploadMock).not.toHaveBeenCalled()
+    })
+
+    it('reuses the row an earlier, failed save kept, without uploading again', async () => {
+      fetchImageByIdMock.mockResolvedValueOnce({
+        ...imageFixture,
+        ...uploadedFixture,
+        id: UPLOAD_ID
+      } as Image)
+      mockSql.mockResolvedValueOnce([imageFixture])
+
+      const res = await editImage(
+        formDataFromObject({
+          ...createImageFixture,
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'uploaded-image.jpg'
+        })
+      )
+
+      expect(res?.ok).toBe(true)
+      expect(fetchImageByIdMock).toHaveBeenCalledWith(UPLOAD_ID)
+      expect(uploadFileMock).not.toHaveBeenCalled()
+      const params = (mockSql.mock.calls[0] as unknown[]).slice(1)
+      expect(params[0]).toBe(UPLOAD_ID)
+      expect(params).toContain(uploadedFixture.url)
+    })
+
+    it('asks to wait when a picked file has no upload id yet', async () => {
+      const res = await editImage(
+        formDataFromObject({
+          ...createImageFixture,
+          uploadId: '',
+          uploadFilename: 'cat.jpg'
+        })
+      )
+
+      expect(res?.ok).toBe(false)
+      expect(res!.message).toContain("didn't finish uploading")
+      expect(mockSql).not.toHaveBeenCalled()
     })
 
     it('refuses an out-of-range derived aspect before inserting', async () => {

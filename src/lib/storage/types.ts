@@ -14,12 +14,17 @@ export interface StorageAdapter {
     contentType: string,
     options?: { isOverwriteAllowed?: boolean }
   ): Promise<void>
-  /** A file's bytes; `undefined` when there's none at the key. */
+  /**
+   * A file's bytes; `undefined` when there's none at the key. Over
+   * `maxBytes` throws `StoredFileTooLargeError`, checked against the
+   * bytes received, not only the declared size.
+   */
   read(
     key: string,
     options?: { maxBytes?: number }
   ): Promise<Buffer | undefined>
-  delete(key: string): Promise<void>
+  /** Deletes one file, or several in one request. */
+  delete(keys: string | string[]): Promise<void>
   /** Every key under a prefix, optionally only files uploaded before a date. */
   list(
     prefix: string,
@@ -40,7 +45,10 @@ export interface StorageAdapter {
   ): Promise<string>
 }
 
-/** Over the size a read allows; the download stops there. */
+/**
+ * Over the size a read allows. `size` is the declared size, or what
+ * had arrived when the read stopped.
+ */
 export class StoredFileTooLargeError extends Error {
   constructor(public size: number) {
     super('Stored file is too large')

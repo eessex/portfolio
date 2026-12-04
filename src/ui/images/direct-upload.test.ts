@@ -3,7 +3,10 @@ import { put } from '@vercel/blob/client'
 import { createImageUpload } from '@/lib/images/upload'
 import { MULTIPART_UPLOAD_SIZE } from '@/lib/images/util'
 import { mockFile } from '@/test/helpers'
-import { uploadImageFile } from '@/ui/images/direct-upload'
+import {
+  ImageUploadError,
+  uploadImageFile
+} from '@/ui/images/direct-upload'
 
 // mocked globally in jest.setup.ts for the forms that use it
 jest.unmock('@/ui/images/direct-upload')
@@ -19,6 +22,7 @@ const createImageUploadMock = jest.mocked(createImageUpload)
 beforeEach(() => {
   putMock.mockReset()
   createImageUploadMock.mockResolvedValue({
+    ok: true,
     id: 'staged-id',
     key: 'uploads/staged-id',
     token: 'client-token'
@@ -80,5 +84,45 @@ describe('uploadImageFile', () => {
       uploadImageFile(mockFile('cat.jpg'), { signal })
     ).rejects.toThrow('Upload cancelled')
     expect(putMock).not.toHaveBeenCalled()
+  })
+
+  it('reports a refused upload token, eg a signed-out session, as such', async () => {
+    createImageUploadMock.mockResolvedValueOnce({
+      ok: false,
+      message: 'You must be signed in to perform this action.'
+    })
+
+    const upload = uploadImageFile(mockFile('cat.jpg'))
+
+    await expect(upload).rejects.toBeInstanceOf(ImageUploadError)
+    await expect(upload).rejects.toThrow(
+      '"cat.jpg" couldn\'t be uploaded: You must be signed in'
+    )
+    expect(putMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      'Vercel Blob: Content type mismatch, image/tiff is not allowed.',
+      "isn't a supported image"
+    ],
+    ['Vercel Blob: File is too large, 11 MB.', 'is too large'],
+    ['Vercel Blob: Client token has expired.', 'took too long']
+  ])('explains a refusal from storage: %s', async (blob, message) => {
+    putMock.mockRejectedValueOnce(new Error(blob))
+
+    const upload = uploadImageFile(mockFile('cat.jpg'))
+
+    await expect(upload).rejects.toBeInstanceOf(ImageUploadError)
+    await expect(upload).rejects.toThrow(message)
+  })
+
+  it('passes other failures through, as a connection problem', async () => {
+    const offline = new TypeError('Failed to fetch')
+    putMock.mockRejectedValueOnce(offline)
+
+    await expect(uploadImageFile(mockFile('cat.jpg'))).rejects.toBe(
+      offline
+    )
   })
 })

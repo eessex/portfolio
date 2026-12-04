@@ -1,4 +1,4 @@
-import { BlobNotFoundError, del, head, list, put } from '@vercel/blob'
+import { del, list, put } from '@vercel/blob'
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client'
 
 import { publicUrl, STORAGE_CACHE_MAX_AGE } from '@/lib/storage/keys'
@@ -40,26 +40,30 @@ export function createBlobAdapter(): StorageAdapter {
     },
 
     async read(key, options) {
-      let blob
-      try {
-        blob = await head(key)
-      } catch (err) {
-        if (err instanceof BlobNotFoundError) return undefined
-        throw err
-      }
-      if (options?.maxBytes && blob.size > options.maxBytes) {
-        throw new StoredFileTooLargeError(blob.size)
-      }
+      // one request: the file's public URL, not a head() then a fetch.
       // no-store: a just-written file must not come from a cache
-      const res = await fetch(blob.url, { cache: 'no-store' })
+      const res = await fetch(publicUrl(key), { cache: 'no-store' })
+      if (res.status === 404) {
+        await res.body?.cancel()
+        return undefined
+      }
       if (!res.ok) {
+        await res.body?.cancel()
         throw new Error(`Failed to read ${key}: ${res.status}`)
       }
-      return readBody(res, options?.maxBytes)
+      const maxBytes = options?.maxBytes
+      if (!maxBytes) return Buffer.from(await res.arrayBuffer())
+      const declared = Number(res.headers.get('content-length'))
+      if (declared > maxBytes) {
+        await res.body?.cancel()
+        throw new StoredFileTooLargeError(declared)
+      }
+      return readCapped(res, maxBytes)
     },
 
-    async delete(key) {
-      await del(key)
+    async delete(keys) {
+      if (Array.isArray(keys) && !keys.length) return
+      await del(keys)
     },
 
     async *list(prefix, options) {
@@ -92,25 +96,18 @@ export function createBlobAdapter(): StorageAdapter {
   }
 }
 
-/** The body's bytes, stopping once past `maxBytes` whatever `head` said. */
-async function readBody(
-  res: Response,
-  maxBytes: number | undefined
-): Promise<Buffer> {
-  const declared = Number(res.headers.get('content-length'))
-  if (maxBytes && declared > maxBytes) {
-    await res.body?.cancel()
-    throw new StoredFileTooLargeError(declared)
-  }
+/** The body, stopping as soon as it passes `maxBytes`. */
+async function readCapped(res: Response, maxBytes: number) {
   if (!res.body) return Buffer.alloc(0)
   const reader = res.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
   for (;;) {
-    const { done: isDone, value } = await reader.read()
-    if (isDone) break
+    const chunk = await reader.read()
+    if (chunk.done) break
+    const { value } = chunk
     size += value.byteLength
-    if (maxBytes && size > maxBytes) {
+    if (size > maxBytes) {
       await reader.cancel()
       throw new StoredFileTooLargeError(size)
     }

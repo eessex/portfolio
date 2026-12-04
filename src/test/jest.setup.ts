@@ -40,6 +40,7 @@ jest.mock('next/server', () => ({
 // Picked images upload straight to storage; forms under test get an id
 // at once. direct-upload.test.ts tests the real module.
 jest.mock('@/ui/images/direct-upload', () => ({
+  ImageUploadError: class ImageUploadError extends Error {},
   uploadImageFile: jest.fn(async () => 'upload-id')
 }))
 

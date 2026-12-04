@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { after } from 'next/server'
 import sharp, { type Metadata } from 'sharp'
 
-import { assertAuthed } from '@/lib/auth/guard'
+import { assertAuthed, requireAuth } from '@/lib/auth/guard'
 import { sanitizeSvg } from '@/lib/images/sanitize-svg'
 import type { ImageFormat } from '@/lib/images/schemas/db'
 import {
@@ -159,11 +159,22 @@ const UPLOAD_NOT_FOUND_MESSAGE =
  * Issues an image id and a token for the browser to upload its file to
  * `uploads/{id}`, so the bytes never pass through a function. The
  * token caps the size and types; the save re-checks the file anyway.
+ * A signed-out caller gets a message back rather than a throw, since
+ * production hides a thrown action's message.
  */
 export async function createImageUpload({
   isSvgAllowed = false
-}: UploadOptions = {}) {
-  await assertAuthed()
+}: UploadOptions = {}): Promise<
+  | { ok: true; id: string; key: string; token: string }
+  | { ok: false; message: string }
+> {
+  const denied = await requireAuth()
+  if (denied) {
+    return {
+      ok: false,
+      message: denied.message ?? 'You must be signed in to upload'
+    }
+  }
 
   const id = crypto.randomUUID()
   const key = imageUploadKey(id)
@@ -174,10 +185,12 @@ export async function createImageUpload({
     validUntil: Date.now() + UPLOAD_TOKEN_TTL_MS
   })
   after(sweepStaleUploads)
-  return { id, key, token }
+  return { ok: true, id, key, token }
 }
 
 const SWEEP_INTERVAL_MS = 10 * 60 * 1000
+// keys per delete request
+const SWEEP_BATCH_SIZE = 100
 let lastSweepAt = 0
 let isSweeping = false
 
@@ -189,13 +202,20 @@ async function sweepStaleUploads() {
   try {
     const storage = storageAdapter()
     let count = 0
+    let batch: string[] = []
     for await (const key of storage.list(
       `${IMAGE_UPLOAD_PATH_PREFIX}/`,
       { uploadedBefore: new Date(now - STALE_UPLOAD_AGE_MS) }
     )) {
-      await storage.delete(key)
-      count++
+      batch.push(key)
+      if (batch.length >= SWEEP_BATCH_SIZE) {
+        await storage.delete(batch)
+        count += batch.length
+        batch = []
+      }
     }
+    await storage.delete(batch)
+    count += batch.length
     if (count) console.info('Deleted stale uploads:', { count })
     // only on success, so a failed sweep is retried by the next upload
     lastSweepAt = now
@@ -213,9 +233,11 @@ class RefusedUploadError extends Error {}
  * Validates a browser upload and writes the original to
  * `images/{id}.{ext}` under the id `createImageUpload` issued, so
  * every file derives from it. The row is inserted with this id
- * afterwards (see `createImage`). The staged file is deleted once
- * stored or refused, but kept after a storage error so a resave can
- * retry it (the sweep removes it if none does).
+ * afterwards (see `createImage`), which then deletes the staged file
+ * through `discardStagedUpload`. Until then it stays, so a save that
+ * fails later (validation, the parent item, a storage hiccup) can be
+ * retried with the same `uploadId`; the sweep removes abandoned ones.
+ * A refused file is deleted at once, since a retry would be refused too.
  */
 export async function uploadFile(
   { uploadId, filename }: StagedUpload,
@@ -228,28 +250,29 @@ export async function uploadFile(
   }
   const id = uploadId.toLowerCase()
   const uploadKey = imageUploadKey(id)
-  const storage = storageAdapter()
-  let isStagedKept = false
   try {
     return await storeUpload(id, uploadKey, filename, isSvgAllowed)
   } catch (err) {
-    isStagedKept = !(err instanceof RefusedUploadError)
-    if (isStagedKept) {
-      console.error(
-        'Error storing upload, kept staged:',
-        uploadKey,
-        err
-      )
+    if (err instanceof RefusedUploadError) {
+      await deleteStagedUpload(uploadKey)
     }
     throw err
-  } finally {
-    if (!isStagedKept) {
-      try {
-        await storage.delete(uploadKey)
-      } catch (err) {
-        console.error('Error deleting staged upload:', uploadKey, err)
-      }
-    }
+  }
+}
+
+/** Deletes a staged upload once its row is saved; errors are logged. */
+export async function discardStagedUpload(id: string) {
+  await assertAuthed()
+
+  if (!uuid.safeParse(id).success) return
+  await deleteStagedUpload(imageUploadKey(id.toLowerCase()))
+}
+
+async function deleteStagedUpload(uploadKey: string) {
+  try {
+    await storageAdapter().delete(uploadKey)
+  } catch (err) {
+    console.error('Error deleting staged upload:', uploadKey, err)
   }
 }
 
@@ -301,7 +324,11 @@ async function storeUpload(
   const key = imageKey(id, image.format)
   const readAt = performance.now()
 
-  await storage.put(key, bytes, image.contentType)
+  // a retry after a failed save may have written it already, from
+  // the same staged bytes
+  await storage.put(key, bytes, image.contentType, {
+    isOverwriteAllowed: true
+  })
   const putAt = performance.now()
 
   // without variants the image is served through the optimizer until
@@ -372,9 +399,9 @@ export async function deleteImageFile(image: {
     if (image.format) {
       // no version: a failed upload may have written the current one
       const version = image.variantVersion || VARIANT_VERSION
-      await Promise.all(
+      await storage.delete(
         VARIANT_WIDTHS.map((width) =>
-          storage.delete(imageVariantKey(image.id, width, version))
+          imageVariantKey(image.id, width, version)
         )
       )
     }

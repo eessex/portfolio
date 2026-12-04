@@ -4,7 +4,8 @@ import type { NextConfig } from 'next'
 import {
   DEVICE_SIZES,
   IMAGE_FORMATS,
-  IMAGE_SIZES
+  IMAGE_SIZES,
+  SERVER_ACTION_BODY_SIZE_LIMIT
 } from './src/lib/images/util'
 import {
   blobHostname,
@@ -44,6 +45,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
+    serverActions: { bodySizeLimit: SERVER_ACTION_BODY_SIZE_LIMIT },
     agentUpgrade: 'security'
   },
   serverExternalPackages: ['sharp', 'jsdom'],

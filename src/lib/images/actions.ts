@@ -10,7 +10,7 @@ import {
   runFormAction,
   saveItemFromFields
 } from '@/lib/form-action'
-import { fetchImagesByIds } from '@/lib/images/data'
+import { fetchImageById, fetchImagesByIds } from '@/lib/images/data'
 import {
   aspectSchema,
   type CreateImage,
@@ -21,11 +21,16 @@ import {
 } from '@/lib/images/schemas/db'
 import {
   deleteImageFile,
+  discardStagedUpload,
+  type UploadedImage,
   uploadFile,
   type UploadOptions
 } from '@/lib/images/upload'
 import { imageAspect } from '@/lib/images/util'
-import { MAX_STRING_LENGTH_SHORT } from '@/lib/schemas/primitives'
+import {
+  MAX_STRING_LENGTH_SHORT,
+  uuid
+} from '@/lib/schemas/primitives'
 import { formatDbResponseForClient } from '@/lib/util'
 
 /**
@@ -57,7 +62,10 @@ const REPLACE_FILE_MESSAGE =
   'To change the picture, remove this image and add a new one.'
 
 const RELOAD_MESSAGE =
-  'This page is out of date. Reload it and add the image again.'
+  'This page is out of date. Reload it and add the image again'
+
+const STILL_UPLOADING_MESSAGE =
+  "An image didn't finish uploading. Wait for it, then save again"
 
 /**
  * Stores a newly uploaded file before validation, replacing the
@@ -65,6 +73,12 @@ const RELOAD_MESSAGE =
  * id, url, format and size. Those fields only ever come from an
  * upload, never from the form. An existing image's file never changes,
  * so an upload submitted with an `id` is refused.
+ *
+ * The form keeps submitting the same `uploadId` until a save goes
+ * through, so a retry may find this upload's row already inserted by
+ * an earlier save that failed afterwards (a parent item's validation,
+ * a sibling image): its stored file is reused, and `createImage`
+ * updates the row's details instead of inserting.
  */
 async function uploadNewFile(
   data: Record<string, unknown>,
@@ -85,12 +99,19 @@ async function uploadNewFile(
     if (legacyFile instanceof File && legacyFile.size > 0) {
       throw new Error(RELOAD_MESSAGE)
     }
+    // a file was picked but its upload hadn't returned an id
+    if (typeof filename === 'string' && filename) {
+      throw new Error(STILL_UPLOADING_MESSAGE)
+    }
     return data
   }
 
   if (id) throw new Error(REPLACE_FILE_MESSAGE)
 
-  let uploaded: Awaited<ReturnType<typeof uploadFile>>
+  const saved = await fetchUploadedImage(uploadId)
+  if (saved) return { ...data, ...saved }
+
+  let uploaded: UploadedImage
   try {
     uploaded = await uploadFile(
       {
@@ -106,6 +127,26 @@ async function uploadNewFile(
     throw new Error('Failed to upload file.', { cause })
   }
   return { ...data, ...uploaded }
+}
+
+/** The stored file fields of an upload whose row a failed save kept. */
+async function fetchUploadedImage(
+  uploadId: string
+): Promise<UploadedImage | undefined> {
+  if (!uuid.safeParse(uploadId).success) return undefined
+  const image = await fetchImageById(uploadId.toLowerCase())
+  if (!image?.format) return undefined
+  return {
+    id: image.id,
+    format: image.format,
+    width: image.width!,
+    height: image.height!,
+    originalFilename: image.originalFilename ?? '',
+    contentHash: image.contentHash ?? '',
+    url: image.url,
+    blurDataUrl: image.blurDataUrl,
+    variantVersion: image.variantVersion
+  }
 }
 
 /**
@@ -234,10 +275,20 @@ async function createImage(image: CreateImage) {
         ${image.variantVersion ?? null},
         current_timestamp
       )
+      -- a retried save of an upload whose row an earlier, failed save
+      -- inserted; the file fields never change
+      ON CONFLICT (id) DO UPDATE SET
+        alt = EXCLUDED.alt,
+        caption = EXCLUDED.caption,
+        type = EXCLUDED.type,
+        title = EXCLUDED.title,
+        updated_at = current_timestamp
       RETURNING *
     `
     const row = rows[0]
     if (!row) throw new Error('Failed to create image.')
+    // the row holds the upload now, so the staged copy can go
+    if (image.id) await discardStagedUpload(image.id)
     return formatDbResponseForClient(row, imageSchema)
   } catch (cause) {
     throw new Error('Failed to create image.', { cause })

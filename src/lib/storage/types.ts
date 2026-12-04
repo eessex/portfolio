@@ -6,7 +6,8 @@ export interface StorageAdapter {
   provider: 'blob'
   /**
    * Writes a new file. Never replaces one, since keys are unique per
-   * file, unless `isOverwriteAllowed`: a variant can be regenerated.
+   * file, unless `isOverwriteAllowed`: a variant can be regenerated,
+   * and a resubmitted upload stored again.
    */
   put(
     key: string,

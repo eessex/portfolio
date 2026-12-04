@@ -12,10 +12,8 @@ import {
   fetchImageById,
   fetchImageByUrl,
   fetchImagesByIds,
-  fetchImagesRaw,
-  fetchRetriedUploadImage
+  fetchImagesRaw
 } from '@/lib/images/data'
-import { STALE_UPLOAD_AGE_MS } from '@/lib/images/util'
 
 const mockSql = jest.mocked(sql)
 
@@ -167,34 +165,6 @@ describe('#fetchImageById', () => {
     await expect(fetchImageById(imageFixture.id)).rejects.toThrow(
       `Failed to fetch image ${imageFixture.id}.`
     )
-  })
-})
-
-describe('fetchRetriedUploadImage', () => {
-  beforeEach(() => {
-    jest.clearAllMocks()
-  })
-
-  it('looks up only a stored upload within the retry window', async () => {
-    mockSql.mockResolvedValue([imageFixture])
-
-    const result = await fetchRetriedUploadImage(imageFixture.id)
-
-    expect(result).toEqual(imageFixture)
-    const [strings, ...params] = mockSql.mock.calls[0]!
-    expect(strings.join('')).toMatch(/created_at > LOCALTIMESTAMP/)
-    expect(params).toEqual([
-      imageFixture.id,
-      STALE_UPLOAD_AGE_MS / 1000
-    ])
-  })
-
-  it('returns undefined when no such row is kept', async () => {
-    mockSql.mockResolvedValue([])
-
-    await expect(
-      fetchRetriedUploadImage(imageFixture.id)
-    ).resolves.toBeUndefined()
   })
 })
 

@@ -5,7 +5,7 @@ import sharp from 'sharp'
 import {
   createImageUpload,
   deleteImageFile,
-  discardStagedUpload,
+  deleteStagedUpload,
   uploadFile,
   type UploadOptions
 } from '@/lib/images/upload'
@@ -408,27 +408,44 @@ describe('uploadFile', () => {
     )
   })
 
-  it('keeps the staged upload when storing it fails', async () => {
-    mockPut.mockRejectedValueOnce(new Error('network'))
-    await expect(
-      uploadStaged(await imageFile('jpeg', 'IMG_0001.JPG'))
-    ).rejects.toThrow('network')
+  it('keeps the staged upload after storing it, for a resubmit', async () => {
+    const res = await uploadStaged(
+      await imageFile('jpeg', 'IMG_0001.JPG')
+    )
+    expect(mockDelete).not.toHaveBeenCalledWith(`uploads/${res.id}`)
+  })
+
+  it('deletes the staged upload once its image is saved', async () => {
+    const res = await uploadStaged(
+      await imageFile('jpeg', 'IMG_0001.JPG')
+    )
+    await deleteStagedUpload(res.id.toUpperCase())
+    expect(mockDelete).toHaveBeenCalledWith(`uploads/${res.id}`)
+  })
+
+  it('ignores a staged upload id that is not a UUID', async () => {
+    await deleteStagedUpload('../images/x')
     expect(mockDelete).not.toHaveBeenCalled()
   })
 
-  it('deletes a refused staged upload, since a retry would fail too', async () => {
-    const warnSpy = jest
-      .spyOn(console, 'warn')
-      .mockImplementation(() => {})
-    const uploadId = crypto.randomUUID()
-    staged.set(`uploads/${uploadId}`, Buffer.from('not an image'))
-
+  it('deletes the staged upload when the image is refused', async () => {
     await expect(
-      uploadFile({ uploadId, filename: 'notes.jpg' })
-    ).rejects.toThrow()
-    expect(mockPut).not.toHaveBeenCalled()
-    expect(mockDelete).toHaveBeenCalledWith(`uploads/${uploadId}`)
-    warnSpy.mockRestore()
+      uploadStaged(await imageFile('tiff', 'scan.jpg'))
+    ).rejects.toThrow('Unsupported image format')
+    const [[uploadKey]] = mockRead.mock.calls
+    expect(mockDelete).toHaveBeenCalledWith(uploadKey)
+  })
+
+  it('keeps the staged upload after a storage error, for a retry', async () => {
+    mockPut.mockRejectedValueOnce(new Error('network down'))
+    const errorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {})
+    await expect(
+      uploadStaged(await imageFile('jpeg', 'IMG_0001.JPG'))
+    ).rejects.toThrow('network down')
+    expect(mockDelete).not.toHaveBeenCalled()
+    errorSpy.mockRestore()
   })
 
   it('refuses an upload id that is not a UUID, without reading', async () => {
@@ -467,25 +484,14 @@ describe('uploadFile', () => {
   })
 })
 
-describe('discardStagedUpload', () => {
-  it('deletes the staged file once its row is saved', async () => {
-    const id = crypto.randomUUID()
-    await discardStagedUpload(id)
-    expect(mockDelete).toHaveBeenCalledWith(`uploads/${id}`)
-  })
-
-  it('ignores an id that is not a UUID', async () => {
-    await discardStagedUpload('../images/x')
-    expect(mockDelete).not.toHaveBeenCalled()
-  })
-
+describe('deleteStagedUpload', () => {
   it('logs a failed delete instead of throwing', async () => {
     mockDelete.mockRejectedValueOnce(new Error('network'))
     const errorSpy = jest
       .spyOn(console, 'error')
       .mockImplementation(() => {})
     await expect(
-      discardStagedUpload(crypto.randomUUID())
+      deleteStagedUpload(crypto.randomUUID())
     ).resolves.toBeUndefined()
     errorSpy.mockRestore()
   })
@@ -655,9 +661,7 @@ describe('deleteImageFile', () => {
       variantVersion: newer,
       url: 'https://anywhere.example/old.png'
     })
-    expect(deletedKeys()).toContain(
-      `images/${id}_v${newer}_640.webp`
-    )
+    expect(deletedKeys()).toContain(`images/${id}_v${newer}_640.webp`)
   })
 
   it('logs storage errors instead of throwing', async () => {

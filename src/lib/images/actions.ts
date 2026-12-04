@@ -10,10 +10,7 @@ import {
   runFormAction,
   saveItemFromFields
 } from '@/lib/form-action'
-import {
-  fetchImagesByIds,
-  fetchRetriedUploadImage
-} from '@/lib/images/data'
+import { fetchImagesByIds } from '@/lib/images/data'
 import { scheduleVariantRefresh } from '@/lib/images/refresh-variants'
 import {
   aspectSchema,
@@ -25,7 +22,7 @@ import {
 } from '@/lib/images/schemas/db'
 import {
   deleteImageFile,
-  discardStagedUpload,
+  deleteStagedUpload,
   type UploadedImage,
   uploadFile,
   type UploadOptions
@@ -36,10 +33,8 @@ import {
   imageAspect,
   STALE_UPLOAD_AGE_MS
 } from '@/lib/images/util'
-import {
-  MAX_STRING_LENGTH_SHORT,
-  uuid
-} from '@/lib/schemas/primitives'
+import { onSaveOutcome, withSaveScope } from '@/lib/save-scope'
+import { MAX_STRING_LENGTH_SHORT } from '@/lib/schemas/primitives'
 import { formatDbResponseForClient } from '@/lib/util'
 
 /**
@@ -52,15 +47,69 @@ function invalidateImageTags() {
 }
 
 export async function editImage(formData: FormData, id?: string) {
+  const upload = trackUpload(id)
   return runFormAction({
     formData,
     schema: createImageSchema,
     itemType: 'images',
-    prepare: (data) => uploadNewFile(data, id),
+    prepare: upload.prepare,
     invalidate: invalidateImageTags,
     save: (image) =>
-      id ? updateImage(image, id) : createImage(image)
+      id ? updateImage(image, id) : upload.create(image)
   })
+}
+
+type InsertState = 'none' | 'sent' | 'inserted' | 'updated'
+
+/** Settles a new image's upload with the enclosing save's outcome. */
+function trackUpload(id?: string, options?: UploadOptions) {
+  let insert: InsertState = 'none'
+  return {
+    prepare: async (data: Record<string, unknown>) => {
+      const prepared = await uploadNewFile(data, id, options)
+      const { uploaded } = prepared
+      if (uploaded) {
+        onSaveOutcome((isCommitted) =>
+          settleUpload(uploaded, isCommitted, insert)
+        )
+      }
+      return prepared.data
+    },
+    create: (image: CreateImage) =>
+      createImage(image, (state) => {
+        insert = state
+      })
+  }
+}
+
+/**
+ * A kept save drops only the staged copy, which a failed one keeps
+ * for a resubmit. A failed save's files go too, and its row if it
+ * made one, unless its INSERT may still land or a row from an
+ * earlier save uses them.
+ */
+async function settleUpload(
+  uploaded: UploadedImage,
+  isCommitted: boolean,
+  insert: InsertState
+) {
+  const { id, url, format, variantVersion } = uploaded
+  if (isCommitted) return deleteStagedUpload(id)
+  if (insert === 'sent') {
+    console.warn('Kept files of an unconfirmed image insert:', id)
+    return
+  }
+  // a resubmit of an upload an earlier save kept
+  if (insert === 'updated') return
+  // throws before the files go, so a kept row keeps them
+  if (insert === 'inserted') {
+    await sql`DELETE FROM images WHERE id = ${id}`
+  } else {
+    const [existing] =
+      await sql`SELECT 1 FROM images WHERE id = ${id}`
+    if (existing) return
+  }
+  await deleteImageFile({ id, url, format, variantVersion })
 }
 
 const REPLACE_FILE_MESSAGE =
@@ -83,12 +132,8 @@ const UPLOAD_EXPIRED_MESSAGE =
  * so an upload submitted with an `id` is refused.
  *
  * The form keeps submitting the same `uploadId` until a save goes
- * through, so a retry may find this upload's row already inserted by
- * an earlier save that failed afterwards (a parent item's validation,
- * a sibling image): its stored file is reused, and `createImage`
- * updates the row's details instead of inserting. Only a row created
- * within `STALE_UPLOAD_AGE_MS` is reused, so a stale or replayed id
- * can't rewrite an older image.
+ * through; a retry stores the staged copy again (`trackUpload` keeps
+ * it until a save is kept).
  */
 async function uploadNewFile(
   data: Record<string, unknown>,
@@ -113,13 +158,10 @@ async function uploadNewFile(
     if (typeof filename === 'string' && filename) {
       throw new Error(STILL_UPLOADING_MESSAGE)
     }
-    return data
+    return { data }
   }
 
   if (id) throw new Error(REPLACE_FILE_MESSAGE)
-
-  const saved = await fetchUploadedImage(uploadId)
-  if (saved) return { ...data, ...saved }
 
   let uploaded: UploadedImage
   try {
@@ -136,27 +178,7 @@ async function uploadNewFile(
   } catch (cause) {
     throw new Error('Failed to upload file.', { cause })
   }
-  return { ...data, ...uploaded }
-}
-
-/** The stored file fields of an upload whose row a failed save kept. */
-async function fetchUploadedImage(
-  uploadId: string
-): Promise<UploadedImage | undefined> {
-  if (!uuid.safeParse(uploadId).success) return undefined
-  const image = await fetchRetriedUploadImage(uploadId.toLowerCase())
-  if (!image?.format) return undefined
-  return {
-    id: image.id,
-    format: image.format,
-    width: image.width!,
-    height: image.height!,
-    originalFilename: image.originalFilename ?? '',
-    contentHash: image.contentHash ?? '',
-    url: image.url,
-    blurDataUrl: image.blurDataUrl,
-    variantVersion: image.variantVersion
-  }
+  return { data: { ...data, ...uploaded }, uploaded }
 }
 
 /**
@@ -170,15 +192,18 @@ export async function saveImageFromFields(
   id?: string,
   options?: UploadOptions
 ): Promise<Image> {
-  return saveItemFromFields({
-    id,
-    fields,
-    schema: createImageSchema,
-    itemType: 'images',
-    prepare: (data) => uploadNewFile(data, id, options),
-    create: createImage,
-    update: updateImage
-  })
+  const upload = trackUpload(id, options)
+  return withSaveScope(() =>
+    saveItemFromFields({
+      id,
+      fields,
+      schema: createImageSchema,
+      itemType: 'images',
+      prepare: upload.prepare,
+      create: upload.create,
+      update: updateImage
+    })
+  )
 }
 
 /**
@@ -243,7 +268,10 @@ export async function deleteImage(image: Image) {
   })
 }
 
-async function createImage(image: CreateImage) {
+async function createImage(
+  image: CreateImage,
+  onInsert?: (state: Exclude<InsertState, 'none'>) => void
+) {
   try {
     const { alt, caption, type, title } = toDbRow(image)
     // kept in step with width/height until the column is dropped;
@@ -251,6 +279,7 @@ async function createImage(image: CreateImage) {
     const aspect = aspectSchema.parse(
       imageAspect({ width: image.width, height: image.height })
     )
+    onInsert?.('sent')
     const rows = await sql`
       INSERT INTO images (
         id,
@@ -285,9 +314,9 @@ async function createImage(image: CreateImage) {
         ${image.variantVersion ?? null},
         current_timestamp
       )
-      -- a retried save of an upload whose row an earlier, failed save
-      -- inserted; the file fields never change. Not an older row: a
-      -- stale or replayed upload id must not rewrite another image
+      -- a retry after an unconfirmed INSERT that landed (see
+      -- settleUpload); the file fields never change. Not an older
+      -- row: a stale or replayed upload id must not rewrite it
       ON CONFLICT (id) DO UPDATE SET
         alt = EXCLUDED.alt,
         caption = EXCLUDED.caption,
@@ -296,14 +325,14 @@ async function createImage(image: CreateImage) {
         updated_at = current_timestamp
       WHERE images.created_at > LOCALTIMESTAMP
         - make_interval(secs => ${STALE_UPLOAD_AGE_MS / 1000})
-      RETURNING *
+      RETURNING *, (xmax = 0) AS is_inserted
     `
     const row = rows[0]
     // only a conflict the WHERE refused returns no row
     if (!row) throw new Error(UPLOAD_EXPIRED_MESSAGE)
-    // the row holds the upload now, so the staged copy can go
-    if (image.id) await discardStagedUpload(image.id)
-    return formatDbResponseForClient(row, imageSchema)
+    const { is_inserted: isInserted, ...saved } = row
+    onInsert?.(isInserted ? 'inserted' : 'updated')
+    return formatDbResponseForClient(saved, imageSchema)
   } catch (cause) {
     throw new Error('Failed to create image.', { cause })
   }

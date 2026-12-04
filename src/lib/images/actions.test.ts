@@ -1,6 +1,8 @@
 import { updateTag } from 'next/cache'
+import { z } from 'zod'
 
 import { sql } from '@/lib/db'
+import { runFormAction } from '@/lib/form-action'
 import {
   deleteImage,
   editImage,
@@ -8,7 +10,6 @@ import {
   resolveOrderedImageIds,
   saveImageFromFields
 } from '@/lib/images/actions'
-import { fetchRetriedUploadImage } from '@/lib/images/data'
 import {
   createImageFixture,
   imageFixture
@@ -17,7 +18,7 @@ import { scheduleVariantRefresh } from '@/lib/images/refresh-variants'
 import type { CreateImage, Image } from '@/lib/images/schemas/db'
 import {
   deleteImageFile,
-  discardStagedUpload,
+  deleteStagedUpload,
   uploadFile
 } from '@/lib/images/upload'
 import { VARIANT_VERSION } from '@/lib/images/util'
@@ -26,23 +27,15 @@ import { formDataFromObject, mockFile } from '@/test/helpers'
 jest.mock('@/lib/images/upload', () => ({
   uploadFile: jest.fn(),
   deleteImageFile: jest.fn(),
-  discardStagedUpload: jest.fn()
+  deleteStagedUpload: jest.fn()
 }))
-// the retry lookup; most tests save a fresh upload
-jest.mock('@/lib/images/data', () => ({
-  ...jest.requireActual('@/lib/images/data'),
-  fetchRetriedUploadImage: jest.fn()
-}))
-const fetchRetriedUploadImageMock = jest.mocked(
-  fetchRetriedUploadImage
-)
-const discardStagedUploadMock = jest.mocked(discardStagedUpload)
 
 jest.mock('@/lib/images/refresh-variants', () => ({
   scheduleVariantRefresh: jest.fn()
 }))
 
 const deleteImageFileMock = deleteImageFile as jest.Mock
+const deleteStagedUploadMock = jest.mocked(deleteStagedUpload)
 const uploadFileMock = uploadFile as jest.Mock
 const scheduleVariantRefreshMock = jest.mocked(scheduleVariantRefresh)
 
@@ -64,7 +57,12 @@ jest.mock('@/lib/db', () => ({
 const mockSql = jest.mocked(sql)
 
 describe('Image Actions', () => {
-  beforeEach(() => jest.clearAllMocks())
+  beforeEach(() => {
+    jest.clearAllMocks()
+    // drops Once values a test queued but never used
+    mockSql.mockReset()
+    uploadFileMock.mockReset()
+  })
 
   describe('#deleteImage', () => {
     it('can delete a image', async () => {
@@ -289,7 +287,7 @@ describe('Image Actions', () => {
       )
     })
 
-    it('upserts on the id and then discards the staged file', async () => {
+    it('upserts on the id, for a retry after an unconfirmed insert', async () => {
       uploadFileMock.mockResolvedValueOnce(uploadedFixture)
       mockSql.mockResolvedValueOnce([imageFixture])
 
@@ -305,76 +303,15 @@ describe('Image Actions', () => {
         mockSql.mock.calls[0]?.[0] as unknown as string[]
       ).join('')
       expect(query).toContain('ON CONFLICT (id) DO UPDATE')
-      expect(discardStagedUploadMock).toHaveBeenCalledWith(
-        uploadedFixture.id
-      )
-    })
-
-    it('keeps the staged file when the save is refused, so it can be retried', async () => {
-      uploadFileMock.mockResolvedValueOnce({
-        ...uploadedFixture,
-        width: 12000,
-        height: 600
-      })
-
-      await editImage(
-        formDataFromObject({
-          ...createImageFixture,
-          uploadId: UPLOAD_ID,
-          uploadFilename: 'banner.jpg'
-        })
-      )
-
-      expect(discardStagedUploadMock).not.toHaveBeenCalled()
-    })
-
-    it('reuses the row an earlier, failed save kept, without uploading again', async () => {
-      fetchRetriedUploadImageMock.mockResolvedValueOnce({
-        ...imageFixture,
-        ...uploadedFixture,
-        id: UPLOAD_ID
-      } as Image)
-      mockSql.mockResolvedValueOnce([imageFixture])
-
-      const res = await editImage(
-        formDataFromObject({
-          ...createImageFixture,
-          uploadId: UPLOAD_ID,
-          uploadFilename: 'uploaded-image.jpg'
-        })
-      )
-
-      expect(res?.ok).toBe(true)
-      expect(fetchRetriedUploadImageMock).toHaveBeenCalledWith(
-        UPLOAD_ID
-      )
-      expect(uploadFileMock).not.toHaveBeenCalled()
-      const params = (mockSql.mock.calls[0] as unknown[]).slice(1)
-      expect(params[0]).toBe(UPLOAD_ID)
-      expect(params).toContain(uploadedFixture.url)
-    })
-
-    it('uploads afresh when no recent row is kept for the id', async () => {
-      // the lookup's age window leaves an older image out
-      fetchRetriedUploadImageMock.mockResolvedValueOnce(undefined)
-      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
-      mockSql.mockResolvedValueOnce([imageFixture])
-
-      await editImage(
-        formDataFromObject({
-          ...createImageFixture,
-          uploadId: UPLOAD_ID,
-          uploadFilename: 'uploaded-image.jpg'
-        })
-      )
-
-      expect(uploadFileMock).toHaveBeenCalled()
     })
 
     it('refuses to rewrite an older row the upsert conflicts with', async () => {
       uploadFileMock.mockResolvedValueOnce(uploadedFixture)
       // the DO UPDATE's age check skipped the conflicting row
       mockSql.mockResolvedValueOnce([])
+      const warnSpy = jest
+        .spyOn(console, 'warn')
+        .mockImplementation(() => {})
 
       const res = await editImage(
         formDataFromObject({
@@ -392,7 +329,10 @@ describe('Image Actions', () => {
       )
       expect(res?.ok).toBe(false)
       expect(res!.message).toContain('too old to save again')
-      expect(discardStagedUploadMock).not.toHaveBeenCalled()
+      // the files are the older row's, so they stay
+      expect(deleteImageFileMock).not.toHaveBeenCalled()
+      expect(deleteStagedUploadMock).not.toHaveBeenCalled()
+      warnSpy.mockRestore()
     })
 
     it('asks to wait when a picked file has no upload id yet', async () => {
@@ -425,7 +365,10 @@ describe('Image Actions', () => {
       )
 
       expect(res?.ok).toBe(false)
-      expect(mockSql).not.toHaveBeenCalled()
+      const queries = mockSql.mock.calls.map(([strings]) =>
+        (strings as unknown as string[]).join('')
+      )
+      expect(queries.join()).not.toContain('INSERT')
     })
 
     it('refuses a new file for an existing image, since its file never changes', async () => {
@@ -489,6 +432,211 @@ describe('Image Actions', () => {
 
       expect(res!.message).toBe('Failed to validate image.')
       expect(res!.errors).toEqual({ url: ['Required'] })
+    })
+  })
+
+  describe('settling an upload with its save', () => {
+    const storedFile = {
+      id: uploadedFixture.id,
+      url: uploadedFixture.url,
+      format: 'jpeg',
+      variantVersion: undefined
+    }
+    // fresh each time: the upload strips its fields from the object
+    const newImageFields = () => ({
+      ...createImageFixture,
+      uploadId: UPLOAD_ID,
+      uploadFilename: 'uploaded-image.jpg'
+    })
+    const tooWide = { ...uploadedFixture, width: 12000, height: 600 }
+    const sqlText = (n: number) =>
+      (mockSql.mock.calls[n]?.[0] as unknown as string[]).join('')
+
+    it('deletes only the staged copy once the image is saved', async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql.mockResolvedValueOnce([imageFixture])
+
+      const res = await editImage(
+        formDataFromObject(newImageFields())
+      )
+
+      expect(res?.ok).toBe(true)
+      expect(deleteStagedUploadMock).toHaveBeenCalledWith(
+        uploadedFixture.id
+      )
+      expect(deleteImageFileMock).not.toHaveBeenCalled()
+    })
+
+    it('deletes the stored files but keeps the staged copy when validation fails', async () => {
+      uploadFileMock.mockResolvedValueOnce(tooWide)
+      mockSql.mockResolvedValueOnce([]) // no row uses them
+
+      const res = await editImage(
+        formDataFromObject(newImageFields())
+      )
+
+      expect(res?.ok).toBe(false)
+      expect(deleteImageFileMock).toHaveBeenCalledWith(storedFile)
+      // so a corrected resubmit can store it again
+      expect(deleteStagedUploadMock).not.toHaveBeenCalled()
+    })
+
+    it("keeps an earlier save's files when a resubmit fails before its insert", async () => {
+      uploadFileMock.mockResolvedValueOnce(tooWide)
+      mockSql.mockResolvedValueOnce([{ '?column?': 1 }])
+
+      const res = await editImage(
+        formDataFromObject(newImageFields())
+      )
+
+      expect(res?.ok).toBe(false)
+      expect(sqlText(0)).toContain('SELECT 1 FROM images')
+      expect(deleteImageFileMock).not.toHaveBeenCalled()
+    })
+
+    it("keeps an earlier save's row and files when a resubmit's parent form fails", async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      // the upsert matched the earlier save's row
+      mockSql.mockResolvedValueOnce([
+        { ...imageFixture, is_inserted: false }
+      ])
+
+      const res = await runFormAction({
+        formData: formDataFromObject({}),
+        schema: z.object({ title: z.string() }),
+        itemType: 'projects',
+        prepare: async (data) => {
+          await saveImageFromFields(newImageFields())
+          return data
+        },
+        save: jest.fn(),
+        invalidate: jest.fn()
+      })
+
+      expect(res?.ok).toBe(false)
+      expect(mockSql).toHaveBeenCalledTimes(1)
+      expect(deleteImageFileMock).not.toHaveBeenCalled()
+      expect(deleteStagedUploadMock).not.toHaveBeenCalled()
+    })
+
+    it('keeps every file when the insert may still land', async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql.mockRejectedValueOnce(new Error('fetch failed'))
+      const warnSpy = jest
+        .spyOn(console, 'warn')
+        .mockImplementation(() => {})
+
+      const res = await editImage(
+        formDataFromObject(newImageFields())
+      )
+
+      expect(res?.ok).toBe(false)
+      expect(mockSql).toHaveBeenCalledTimes(1)
+      expect(deleteImageFileMock).not.toHaveBeenCalled()
+      expect(deleteStagedUploadMock).not.toHaveBeenCalled()
+      warnSpy.mockRestore()
+    })
+
+    it('settles a standalone inline save by whether it threw', async () => {
+      uploadFileMock.mockResolvedValueOnce(tooWide)
+      mockSql.mockResolvedValueOnce([]) // no row uses them
+
+      await expect(
+        saveImageFromFields(newImageFields())
+      ).rejects.toThrow()
+      expect(deleteImageFileMock).toHaveBeenCalledWith(storedFile)
+    })
+
+    it("removes an inline image's row and files when the parent form fails", async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql
+        .mockResolvedValueOnce([
+          { ...imageFixture, is_inserted: true }
+        ]) // INSERT
+        .mockResolvedValueOnce([]) // DELETE
+
+      const res = await runFormAction({
+        formData: formDataFromObject(
+          Object.fromEntries(
+            Object.entries(newImageFields()).map(([key, value]) => [
+              `images[0].${key}`,
+              value
+            ])
+          )
+        ),
+        schema: z.object({ title: z.string() }),
+        itemType: 'projects',
+        prepare: async (data) => ({
+          ...data,
+          ...(await resolveOrderedImageIds(data))
+        }),
+        save: jest.fn(),
+        invalidate: jest.fn()
+      })
+
+      expect(res?.ok).toBe(false)
+      expect(sqlText(1)).toContain('DELETE FROM images')
+      expect(mockSql.mock.calls[1]).toContain(uploadedFixture.id)
+      expect(deleteImageFileMock).toHaveBeenCalledWith(storedFile)
+      expect(deleteStagedUploadMock).not.toHaveBeenCalled()
+    })
+
+    it('keeps the files when deleting the orphaned row fails', async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql
+        .mockResolvedValueOnce([
+          { ...imageFixture, is_inserted: true }
+        ]) // INSERT
+        .mockRejectedValueOnce(new Error('DB down')) // DELETE
+      const errorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+
+      await runFormAction({
+        formData: formDataFromObject({}),
+        schema: z.object({ title: z.string() }),
+        itemType: 'projects',
+        prepare: async (data) => {
+          await saveImageFromFields(newImageFields())
+          return data
+        },
+        save: jest.fn(),
+        invalidate: jest.fn()
+      })
+
+      expect(deleteImageFileMock).not.toHaveBeenCalled()
+      errorSpy.mockRestore()
+    })
+
+    it('finishes an inline cleanup before a parent that failed early returns', async () => {
+      let finishUpload!: (value: unknown) => void
+      uploadFileMock.mockReturnValueOnce(
+        new Promise((resolve) => (finishUpload = resolve))
+      )
+
+      const errorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+      const res = runFormAction({
+        formData: formDataFromObject({ title: 'A project' }),
+        schema: z.object({ title: z.string() }),
+        itemType: 'projects',
+        prepare: async (data) => {
+          await Promise.all([
+            saveImageFromFields(newImageFields()),
+            Promise.reject(new Error('Bad link'))
+          ])
+          return data
+        },
+        save: jest.fn(),
+        invalidate: jest.fn()
+      })
+      mockSql.mockResolvedValueOnce([]) // no row uses them
+      setTimeout(() => finishUpload(tooWide), 10)
+
+      expect((await res)?.ok).toBe(false)
+      expect(deleteImageFileMock).toHaveBeenCalledWith(storedFile)
+      errorSpy.mockRestore()
     })
   })
 
@@ -691,9 +839,7 @@ describe('Image Actions', () => {
     })
 
     it('creates a new image from inline fields when a file is submitted', async () => {
-      uploadFileMock.mockResolvedValueOnce(
-        'https://example.com/uploaded.jpg'
-      )
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
       mockSql.mockResolvedValueOnce([
         {
           ...imageFixture,
@@ -715,9 +861,7 @@ describe('Image Actions', () => {
     })
 
     it('strips prefixed image fields but leaves the parent title untouched', async () => {
-      uploadFileMock.mockResolvedValueOnce(
-        'https://example.com/uploaded.jpg'
-      )
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
       mockSql.mockResolvedValueOnce([imageFixture])
 
       const data: Record<string, unknown> = {

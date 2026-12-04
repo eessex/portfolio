@@ -233,11 +233,9 @@ class RefusedUploadError extends Error {}
  * Validates a browser upload and writes the original to
  * `images/{id}.{ext}` under the id `createImageUpload` issued, so
  * every file derives from it. The row is inserted with this id
- * afterwards (see `createImage`), which then deletes the staged file
- * through `discardStagedUpload`. Until then it stays, so a save that
- * fails later (validation, the parent item, a storage hiccup) can be
- * retried with the same `uploadId`; the sweep removes abandoned ones.
- * A refused file is deleted at once, since a retry would be refused too.
+ * afterwards (see `createImage`). Only a refused file's staged copy
+ * is deleted here; otherwise it stays for a resubmit until the save
+ * settles (`deleteStagedUpload`) or the sweep removes it.
  */
 export async function uploadFile(
   { uploadId, filename }: StagedUpload,
@@ -254,21 +252,26 @@ export async function uploadFile(
     return await storeUpload(id, uploadKey, filename, isSvgAllowed)
   } catch (err) {
     if (err instanceof RefusedUploadError) {
-      await deleteStagedUpload(uploadKey)
+      await deleteStaged(uploadKey)
+    } else {
+      console.error(
+        'Error storing upload, kept staged:',
+        uploadKey,
+        err
+      )
     }
     throw err
   }
 }
 
-/** Deletes a staged upload once its row is saved; errors are logged. */
-export async function discardStagedUpload(id: string) {
+/** Deletes a stored upload's staged copy once its image is saved. */
+export async function deleteStagedUpload(id: string) {
   await assertAuthed()
-
   if (!uuid.safeParse(id).success) return
-  await deleteStagedUpload(imageUploadKey(id.toLowerCase()))
+  await deleteStaged(imageUploadKey(id.toLowerCase()))
 }
 
-async function deleteStagedUpload(uploadKey: string) {
+async function deleteStaged(uploadKey: string) {
   try {
     await storageAdapter().delete(uploadKey)
   } catch (err) {
@@ -324,8 +327,7 @@ async function storeUpload(
   const key = imageKey(id, image.format)
   const readAt = performance.now()
 
-  // a retry after a failed save may have written it already, from
-  // the same staged bytes
+  // a resubmit stores the same staged bytes again
   await storage.put(key, bytes, image.contentType, {
     isOverwriteAllowed: true
   })

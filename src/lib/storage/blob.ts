@@ -1,4 +1,4 @@
-import { del, list, put } from '@vercel/blob'
+import { BlobNotFoundError, del, head, list, put } from '@vercel/blob'
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client'
 
 import { publicUrl, STORAGE_CACHE_MAX_AGE } from '@/lib/storage/keys'
@@ -40,9 +40,21 @@ export function createBlobAdapter(): StorageAdapter {
     },
 
     async read(key, options) {
-      // one request: the file's public URL, not a head() then a fetch.
+      // the API, not the CDN, says whether it exists: the CDN can
+      // still serve a deleted file, e.g. a used-up staged upload
+      let blob
+      try {
+        blob = await head(key)
+      } catch (err) {
+        if (err instanceof BlobNotFoundError) return undefined
+        throw err
+      }
+      const maxBytes = options?.maxBytes
+      if (maxBytes && blob.size > maxBytes) {
+        throw new StoredFileTooLargeError(blob.size)
+      }
       // no-store: a just-written file must not come from a cache
-      const res = await fetch(publicUrl(key), { cache: 'no-store' })
+      const res = await fetch(blob.url, { cache: 'no-store' })
       if (res.status === 404) {
         await res.body?.cancel()
         return undefined
@@ -51,7 +63,6 @@ export function createBlobAdapter(): StorageAdapter {
         await res.body?.cancel()
         throw new Error(`Failed to read ${key}: ${res.status}`)
       }
-      const maxBytes = options?.maxBytes
       if (!maxBytes) return Buffer.from(await res.arrayBuffer())
       const declared = Number(res.headers.get('content-length'))
       if (declared > maxBytes) {

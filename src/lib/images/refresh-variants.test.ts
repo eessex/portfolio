@@ -36,7 +36,9 @@ jest.mock('@/lib/storage', () => ({
 const id = '3fa85f64-5717-4562-b3fc-2c963f66afa6'
 const variants = {
   blurDataUrl: 'data:image/webp;base64,AAAA',
-  variantVersion: VARIANT_VERSION
+  variantVersion: VARIANT_VERSION,
+  width: 1000,
+  height: 500
 }
 
 beforeEach(() => {
@@ -61,6 +63,9 @@ describe('refreshImageVariants', () => {
       expect.arrayContaining([
         variants.blurDataUrl,
         VARIANT_VERSION,
+        variants.width,
+        variants.height,
+        2,
         id
       ])
     )

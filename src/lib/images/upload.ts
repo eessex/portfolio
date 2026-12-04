@@ -356,14 +356,15 @@ async function storeUpload(
     variantsMs: Math.round(performance.now() - putAt)
   })
   return {
+    // first, so the measured size below wins
+    ...variants,
     id,
     format: image.format,
     width: image.width,
     height: image.height,
     originalFilename: filename,
     contentHash: createHash('sha256').update(bytes).digest('hex'),
-    url: storage.publicUrl(key),
-    ...variants
+    url: storage.publicUrl(key)
   }
 }
 

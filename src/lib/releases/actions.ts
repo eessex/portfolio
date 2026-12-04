@@ -20,6 +20,7 @@ import {
   releaseSchema
 } from '@/lib/releases/schemas'
 import type { CreateRelease, Release } from '@/lib/releases/types'
+import { markSaveCommitted } from '@/lib/save-scope'
 import { PagePaths } from '@/lib/schemas'
 import { date, uuid } from '@/lib/schemas/primitives'
 import { generateUniqueSlug } from '@/lib/slug/data'
@@ -111,6 +112,8 @@ export async function editRelease(
           // failed sync may have rolled back
           await resetReleaseDate(id).catch(() => {})
           invalidateReleaseTags(id)
+          // the saved row lists its new inline images, so keep them
+          markSaveCommitted()
         } else {
           // else resubmitting creates a duplicate release
           await sql`DELETE FROM releases WHERE id = ${saved.id}`

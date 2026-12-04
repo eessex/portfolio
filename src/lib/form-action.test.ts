@@ -186,4 +186,28 @@ describe('resolveOrderedIds', () => {
     expect(ids).toEqual([])
     expect(save).not.toHaveBeenCalled()
   })
+
+  it('throws the first failure only once every save has settled', async () => {
+    let isSlowSaveDone = false
+    const failing = jest.fn(
+      async (fields: Record<string, unknown>) => {
+        if (fields.caption === 'Bad') throw new Error('Bad entry')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        isSlowSaveDone = true
+        return { id: 'slow' }
+      }
+    )
+
+    await expect(
+      resolveOrderedIds(
+        {
+          'images[0].caption': 'Bad',
+          'images[1].caption': 'Slow'
+        },
+        'images',
+        failing
+      )
+    ).rejects.toThrow('Bad entry')
+    expect(isSlowSaveDone).toBe(true)
+  })
 })

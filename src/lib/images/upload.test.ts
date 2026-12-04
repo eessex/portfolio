@@ -13,7 +13,9 @@ import {
   MAX_UPLOAD_FILE_SIZE,
   STALE_UPLOAD_AGE_MS,
   VARIANT_VERSION,
-  VARIANT_WIDTHS
+  VARIANT_VERSIONS,
+  VARIANT_WIDTHS,
+  variantWidths
 } from '@/lib/images/util'
 import { StoredFileTooLargeError } from '@/lib/storage/types'
 
@@ -590,6 +592,10 @@ describe('deleteImageFile', () => {
 
   const id = '3fa85f64-5717-4562-b3fc-2c963f66afa6'
 
+  // variants go in one batched call
+  const deletedKeys = () =>
+    mockDelete.mock.calls.flatMap(([keys]) => keys as string[])
+
   it('deletes the original derived from the id and format', async () => {
     await deleteImageFile({
       id,
@@ -597,9 +603,11 @@ describe('deleteImageFile', () => {
       url: 'https://anywhere.example/old.png'
     })
     expect(mockDelete).toHaveBeenCalledWith(`images/${id}.png`)
-    expect(mockDelete).toHaveBeenCalledWith(
-      VARIANT_WIDTHS.map(
-        (width) => `images/${id}_v${VARIANT_VERSION}_${width}.webp`
+    expect(deletedKeys()).toEqual(
+      expect.arrayContaining(
+        VARIANT_WIDTHS.map(
+          (width) => `images/${id}_v${VARIANT_VERSION}_${width}.webp`
+        )
       )
     )
   })
@@ -620,15 +628,35 @@ describe('deleteImageFile', () => {
     expect(mockDelete).not.toHaveBeenCalled()
   })
 
-  it("deletes a row's own variant version", async () => {
+  it('deletes every known variant version', async () => {
     await deleteImageFile({
       id,
       format: 'png',
-      variantVersion: 2,
+      variantVersion: VARIANT_VERSION,
       url: 'https://anywhere.example/old.png'
     })
-    expect(mockDelete).toHaveBeenCalledWith(
-      VARIANT_WIDTHS.map((width) => `images/${id}_v2_${width}.webp`)
+    const keys = deletedKeys()
+    for (const version of VARIANT_VERSIONS) {
+      for (const width of variantWidths(version)) {
+        expect(keys).toContain(
+          `images/${id}_v${version}_${width}.webp`
+        )
+      }
+    }
+    // v1 had no 192
+    expect(keys).not.toContain(`images/${id}_v1_192.webp`)
+  })
+
+  it("deletes a newer row's unknown version too", async () => {
+    const newer = VARIANT_VERSION + 1
+    await deleteImageFile({
+      id,
+      format: 'png',
+      variantVersion: newer,
+      url: 'https://anywhere.example/old.png'
+    })
+    expect(deletedKeys()).toContain(
+      `images/${id}_v${newer}_640.webp`
     )
   })
 

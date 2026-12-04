@@ -7,6 +7,7 @@ import {
   type CreateImage,
   imageSchema
 } from '@/lib/images/schemas/db'
+import { STALE_UPLOAD_AGE_MS } from '@/lib/images/util'
 import { runListFetch } from '@/lib/list-fetch'
 import {
   DEFAULT_PAGE_SIZE,
@@ -58,6 +59,28 @@ export async function fetchImageById(id: string) {
       return
     }
     return formatDbResponseForClient(data[0], imageSchema)
+  } catch (cause) {
+    throw new Error(`Failed to fetch image ${id}.`, { cause })
+  }
+}
+
+/**
+ * An upload's row that an earlier, failed save inserted, for a retry
+ * to reuse. Only within `STALE_UPLOAD_AGE_MS` of its creation, so a
+ * stale or replayed upload id can't take over an older image.
+ */
+export async function fetchRetriedUploadImage(id: string) {
+  try {
+    const [row] = await sql`
+      SELECT * FROM images
+      WHERE id = ${id}
+        AND format IS NOT NULL
+        AND created_at > LOCALTIMESTAMP
+          - make_interval(secs => ${STALE_UPLOAD_AGE_MS / 1000})
+    `
+    return row
+      ? formatDbResponseForClient(row, imageSchema)
+      : undefined
   } catch (cause) {
     throw new Error(`Failed to fetch image ${id}.`, { cause })
   }

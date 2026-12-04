@@ -10,7 +10,11 @@ import {
   runFormAction,
   saveItemFromFields
 } from '@/lib/form-action'
-import { fetchImageById, fetchImagesByIds } from '@/lib/images/data'
+import {
+  fetchImagesByIds,
+  fetchRetriedUploadImage
+} from '@/lib/images/data'
+import { scheduleVariantRefresh } from '@/lib/images/refresh-variants'
 import {
   aspectSchema,
   type CreateImage,
@@ -26,7 +30,12 @@ import {
   uploadFile,
   type UploadOptions
 } from '@/lib/images/upload'
-import { imageAspect } from '@/lib/images/util'
+import {
+  hasStaleVariants,
+  IMAGE_CACHE_TAGS,
+  imageAspect,
+  STALE_UPLOAD_AGE_MS
+} from '@/lib/images/util'
 import {
   MAX_STRING_LENGTH_SHORT,
   uuid
@@ -39,11 +48,7 @@ import { formatDbResponseForClient } from '@/lib/util'
  * not just the images list.
  */
 function invalidateImageTags() {
-  updateTag('images')
-  updateTag('releases')
-  updateTag('events')
-  updateTag('projects')
-  updateTag('settings')
+  for (const tag of IMAGE_CACHE_TAGS) updateTag(tag)
 }
 
 export async function editImage(formData: FormData, id?: string) {
@@ -67,6 +72,9 @@ const RELOAD_MESSAGE =
 const STILL_UPLOADING_MESSAGE =
   "An image didn't finish uploading. Wait for it, then save again"
 
+const UPLOAD_EXPIRED_MESSAGE =
+  'This upload is too old to save again. Remove the image and add it again'
+
 /**
  * Stores a newly uploaded file before validation, replacing the
  * form's `uploadId`/`uploadFilename` entries with the stored file's
@@ -78,7 +86,9 @@ const STILL_UPLOADING_MESSAGE =
  * through, so a retry may find this upload's row already inserted by
  * an earlier save that failed afterwards (a parent item's validation,
  * a sibling image): its stored file is reused, and `createImage`
- * updates the row's details instead of inserting.
+ * updates the row's details instead of inserting. Only a row created
+ * within `STALE_UPLOAD_AGE_MS` is reused, so a stale or replayed id
+ * can't rewrite an older image.
  */
 async function uploadNewFile(
   data: Record<string, unknown>,
@@ -134,7 +144,7 @@ async function fetchUploadedImage(
   uploadId: string
 ): Promise<UploadedImage | undefined> {
   if (!uuid.safeParse(uploadId).success) return undefined
-  const image = await fetchImageById(uploadId.toLowerCase())
+  const image = await fetchRetriedUploadImage(uploadId.toLowerCase())
   if (!image?.format) return undefined
   return {
     id: image.id,
@@ -276,17 +286,21 @@ async function createImage(image: CreateImage) {
         current_timestamp
       )
       -- a retried save of an upload whose row an earlier, failed save
-      -- inserted; the file fields never change
+      -- inserted; the file fields never change. Not an older row: a
+      -- stale or replayed upload id must not rewrite another image
       ON CONFLICT (id) DO UPDATE SET
         alt = EXCLUDED.alt,
         caption = EXCLUDED.caption,
         type = EXCLUDED.type,
         title = EXCLUDED.title,
         updated_at = current_timestamp
+      WHERE images.created_at > LOCALTIMESTAMP
+        - make_interval(secs => ${STALE_UPLOAD_AGE_MS / 1000})
       RETURNING *
     `
     const row = rows[0]
-    if (!row) throw new Error('Failed to create image.')
+    // only a conflict the WHERE refused returns no row
+    if (!row) throw new Error(UPLOAD_EXPIRED_MESSAGE)
     // the row holds the upload now, so the staged copy can go
     if (image.id) await discardStagedUpload(image.id)
     return formatDbResponseForClient(row, imageSchema)
@@ -316,6 +330,9 @@ async function updateImage(image: CreateImage, id: string) {
     `
     const row = rows[0]
     if (!row) throw new Error('Failed to update image.')
+    if (existingImage?.format && hasStaleVariants(existingImage)) {
+      scheduleVariantRefresh({ id, format: existingImage.format })
+    }
     return formatDbResponseForClient(row, imageSchema)
   } catch (cause) {
     throw new Error('Failed to update image.', { cause })

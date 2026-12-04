@@ -8,17 +8,19 @@ import {
   resolveOrderedImageIds,
   saveImageFromFields
 } from '@/lib/images/actions'
-import { fetchImageById } from '@/lib/images/data'
+import { fetchRetriedUploadImage } from '@/lib/images/data'
 import {
   createImageFixture,
   imageFixture
 } from '@/lib/images/fixtures'
+import { scheduleVariantRefresh } from '@/lib/images/refresh-variants'
 import type { CreateImage, Image } from '@/lib/images/schemas/db'
 import {
   deleteImageFile,
   discardStagedUpload,
   uploadFile
 } from '@/lib/images/upload'
+import { VARIANT_VERSION } from '@/lib/images/util'
 import { formDataFromObject, mockFile } from '@/test/helpers'
 
 jest.mock('@/lib/images/upload', () => ({
@@ -29,13 +31,20 @@ jest.mock('@/lib/images/upload', () => ({
 // the retry lookup; most tests save a fresh upload
 jest.mock('@/lib/images/data', () => ({
   ...jest.requireActual('@/lib/images/data'),
-  fetchImageById: jest.fn()
+  fetchRetriedUploadImage: jest.fn()
 }))
-const fetchImageByIdMock = jest.mocked(fetchImageById)
+const fetchRetriedUploadImageMock = jest.mocked(
+  fetchRetriedUploadImage
+)
 const discardStagedUploadMock = jest.mocked(discardStagedUpload)
+
+jest.mock('@/lib/images/refresh-variants', () => ({
+  scheduleVariantRefresh: jest.fn()
+}))
 
 const deleteImageFileMock = deleteImageFile as jest.Mock
 const uploadFileMock = uploadFile as jest.Mock
+const scheduleVariantRefreshMock = jest.mocked(scheduleVariantRefresh)
 
 const UPLOAD_ID = '9b2f6c1e-3d4a-4b5c-8d6e-7f8091a2b3c4'
 
@@ -118,6 +127,60 @@ describe('Image Actions', () => {
       )
       expect(updateTag).toHaveBeenCalledWith('images')
       expect(mockSql).toHaveBeenCalledTimes(2)
+    })
+
+    it('refreshes older variants after saving', async () => {
+      const staleRow = {
+        ...imageFixture,
+        format: 'jpeg',
+        variant_version: 1
+      }
+      mockSql
+        .mockResolvedValueOnce([staleRow])
+        .mockResolvedValueOnce([staleRow])
+
+      await editImage(
+        formDataFromObject(imageFixture),
+        imageFixture.id
+      )
+
+      expect(scheduleVariantRefreshMock).toHaveBeenCalledWith({
+        id: imageFixture.id,
+        format: 'jpeg'
+      })
+    })
+
+    it('skips the refresh when the save fails', async () => {
+      mockSql
+        .mockResolvedValueOnce([
+          { ...imageFixture, format: 'jpeg', variant_version: 1 }
+        ])
+        .mockRejectedValueOnce(new Error('DB error'))
+
+      await editImage(
+        formDataFromObject(imageFixture),
+        imageFixture.id
+      )
+
+      expect(scheduleVariantRefreshMock).not.toHaveBeenCalled()
+    })
+
+    it('leaves current variants alone on save', async () => {
+      const row = {
+        ...imageFixture,
+        format: 'jpeg',
+        variant_version: VARIANT_VERSION
+      }
+      mockSql
+        .mockResolvedValueOnce([row])
+        .mockResolvedValueOnce([row])
+
+      await editImage(
+        formDataFromObject(imageFixture),
+        imageFixture.id
+      )
+
+      expect(scheduleVariantRefreshMock).not.toHaveBeenCalled()
     })
 
     it('merges submitted fields with the existing image on update', async () => {
@@ -266,7 +329,7 @@ describe('Image Actions', () => {
     })
 
     it('reuses the row an earlier, failed save kept, without uploading again', async () => {
-      fetchImageByIdMock.mockResolvedValueOnce({
+      fetchRetriedUploadImageMock.mockResolvedValueOnce({
         ...imageFixture,
         ...uploadedFixture,
         id: UPLOAD_ID
@@ -282,11 +345,54 @@ describe('Image Actions', () => {
       )
 
       expect(res?.ok).toBe(true)
-      expect(fetchImageByIdMock).toHaveBeenCalledWith(UPLOAD_ID)
+      expect(fetchRetriedUploadImageMock).toHaveBeenCalledWith(
+        UPLOAD_ID
+      )
       expect(uploadFileMock).not.toHaveBeenCalled()
       const params = (mockSql.mock.calls[0] as unknown[]).slice(1)
       expect(params[0]).toBe(UPLOAD_ID)
       expect(params).toContain(uploadedFixture.url)
+    })
+
+    it('uploads afresh when no recent row is kept for the id', async () => {
+      // the lookup's age window leaves an older image out
+      fetchRetriedUploadImageMock.mockResolvedValueOnce(undefined)
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql.mockResolvedValueOnce([imageFixture])
+
+      await editImage(
+        formDataFromObject({
+          ...createImageFixture,
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'uploaded-image.jpg'
+        })
+      )
+
+      expect(uploadFileMock).toHaveBeenCalled()
+    })
+
+    it('refuses to rewrite an older row the upsert conflicts with', async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      // the DO UPDATE's age check skipped the conflicting row
+      mockSql.mockResolvedValueOnce([])
+
+      const res = await editImage(
+        formDataFromObject({
+          ...createImageFixture,
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'uploaded-image.jpg'
+        })
+      )
+
+      const query = (
+        mockSql.mock.calls[0]?.[0] as unknown as string[]
+      ).join('')
+      expect(query).toMatch(
+        /DO UPDATE SET[\s\S]*WHERE images\.created_at >/
+      )
+      expect(res?.ok).toBe(false)
+      expect(res!.message).toContain('too old to save again')
+      expect(discardStagedUploadMock).not.toHaveBeenCalled()
     })
 
     it('asks to wait when a picked file has no upload id yet', async () => {

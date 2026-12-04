@@ -21,7 +21,8 @@
  *
  * --prune deletes variants older than their row's version. Run it only
  * once the redeploy is live, since cached pages still request the old
- * files until then.
+ * files until then. A row refreshed on save has already expired its
+ * cached pages.
  */
 import { createHash } from 'node:crypto'
 

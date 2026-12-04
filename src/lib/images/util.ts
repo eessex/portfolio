@@ -47,8 +47,9 @@ export const MAX_UPLOAD_FILE_SIZE = 10 * 1000 * 1000
 export const UPLOAD_TOKEN_TTL_MS = 60 * 60 * 1000
 
 /**
- * Staged uploads no save picked up are deleted after this. A form
- * left open longer has to add its new images again.
+ * Staged uploads no save picked up are deleted after this, and a
+ * retried save reuses an upload's row only this long after it was
+ * inserted. A form left open longer has to add its new images again.
  */
 export const STALE_UPLOAD_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -80,16 +81,50 @@ export const MAX_ASPECT = 10
 export const IMAGE_FORMATS: ['image/webp'] = ['image/webp']
 // 800: full-width covers on phones need 665–690px, just over 640
 export const DEVICE_SIZES = [640, 800, 1200, 1600]
-export const IMAGE_SIZES = [256]
+// 192: compact rows' 92px thumbnails at 2x
+export const IMAGE_SIZES = [192, 256]
 
 // full-width content on mobile, inside the page's 16px side gutters
 export const MOBILE_CONTENT_SIZE = 'calc(100vw - 32px)'
 
-/** Every width served; each upload is written once per width as WebP. */
-export const VARIANT_WIDTHS = [...IMAGE_SIZES, ...DEVICE_SIZES]
+// widths per version, ascending; frozen once shipped
+const VARIANT_WIDTHS_BY_VERSION: Record<number, readonly number[]> = {
+  1: [256, 640, 800, 1200, 1600],
+  2: [192, 256, 640, 800, 1200, 1600]
+}
 
-/** Bump to regenerate every image's variants with the backfill. */
-export const VARIANT_VERSION = 1
+/** Bump with a new widths entry; rows regenerate on save. */
+export const VARIANT_VERSION = 2
+
+export const VARIANT_QUALITY = 70
+
+/** The current version's widths; each upload is written once per width. */
+export const VARIANT_WIDTHS =
+  VARIANT_WIDTHS_BY_VERSION[VARIANT_VERSION]!
+
+/** Every version this code knows the widths of. */
+export const VARIANT_VERSIONS = Object.keys(
+  VARIANT_WIDTHS_BY_VERSION
+).map(Number)
+
+// an unknown version's widths, for deleting its files best-effort
+const ALL_VARIANT_WIDTHS = [
+  ...new Set(Object.values(VARIANT_WIDTHS_BY_VERSION).flat())
+].sort((a, b) => a - b)
+
+/** A version's widths; an unknown one gets every known width. */
+export function variantWidths(version: number) {
+  return VARIANT_WIDTHS_BY_VERSION[version] ?? ALL_VARIANT_WIDTHS
+}
+
+// cached reads that embed images, through build_image_json
+export const IMAGE_CACHE_TAGS = [
+  'images',
+  'releases',
+  'events',
+  'projects',
+  'settings'
+]
 
 export const OG_IMAGE_WIDTH = 1200
 
@@ -125,20 +160,37 @@ export function isSvg(image: { format?: string }) {
   return image.format === 'svg'
 }
 
-/** Whether the image's WebP widths exist, ie it skips the optimizer. */
+/** Whether its WebP widths exist and are known, ie it skips the optimizer. */
 export function hasVariants(image: VariantImage) {
-  return !!image.format && (image.variantVersion ?? 0) > 0
+  return (
+    !!image.format &&
+    image.variantVersion !== undefined &&
+    image.variantVersion in VARIANT_WIDTHS_BY_VERSION
+  )
+}
+
+/** Older variants, regenerated on save; none waits for the backfill. */
+export function hasStaleVariants(image: {
+  format?: string
+  variantVersion?: number
+}) {
+  const version = image.variantVersion ?? 0
+  return (
+    !!image.format &&
+    !isSvg(image) &&
+    version > 0 &&
+    version < VARIANT_VERSION
+  )
 }
 
 /**
- * The smallest variant at least `width` wide, else the largest. A
- * variant is never wider than its original, so it may be narrower.
+ * The smallest of the version's widths at least `width` wide, else
+ * the largest. A variant is never wider than its original, so it may
+ * be narrower.
  */
-export function variantWidth(width: number) {
-  return (
-    VARIANT_WIDTHS.find((w) => w >= width) ??
-    VARIANT_WIDTHS[VARIANT_WIDTHS.length - 1]!
-  )
+export function variantWidth(width: number, version: number) {
+  const widths = variantWidths(version)
+  return widths.find((w) => w >= width) ?? widths[widths.length - 1]!
 }
 
 /**
@@ -160,7 +212,7 @@ export function imageVariantUrl(
 ) {
   return originalUrl.replace(
     /\.[a-z0-9]+$/i,
-    variantSuffix(variantWidth(width), version)
+    variantSuffix(variantWidth(width, version), version)
   )
 }
 

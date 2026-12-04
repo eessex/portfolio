@@ -25,8 +25,8 @@ import {
   tooSmallMessage,
   UPLOAD_TOKEN_TTL_MS,
   uploadFormats,
-  VARIANT_VERSION,
-  VARIANT_WIDTHS
+  VARIANT_VERSIONS,
+  variantWidths
 } from '@/lib/images/util'
 import {
   generateImageVariants,
@@ -397,11 +397,15 @@ export async function deleteImageFile(image: {
     await storage.delete(key)
     console.info('Deleted image file:', key)
     if (image.format) {
-      // no version: a failed upload may have written the current one
-      const version = image.variantVersion || VARIANT_VERSION
+      // every version: a refresh leaves older ones, and a failed
+      // upload may have written the current one unrecorded
+      const versions = new Set(VARIANT_VERSIONS)
+      if (image.variantVersion) versions.add(image.variantVersion)
       await storage.delete(
-        VARIANT_WIDTHS.map((width) =>
-          imageVariantKey(image.id, width, version)
+        [...versions].flatMap((version) =>
+          variantWidths(version).map((width) =>
+            imageVariantKey(image.id, width, version)
+          )
         )
       )
     }

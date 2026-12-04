@@ -6,6 +6,11 @@ import { after } from 'next/server'
 import sharp, { type Metadata } from 'sharp'
 
 import { assertAuthed, requireAuth } from '@/lib/auth/guard'
+import {
+  isUnreadableImageError,
+  type NormalizedOriginal,
+  normalizeOriginal
+} from '@/lib/images/normalize'
 import { sanitizeSvg } from '@/lib/images/sanitize-svg'
 import type { ImageFormat } from '@/lib/images/schemas/db'
 import {
@@ -47,7 +52,7 @@ import { StoredFileTooLargeError } from '@/lib/storage/types'
 /**
  * Real format and size from the bytes, not the name or MIME type.
  * Throws a user-facing message for anything the spec refuses. An SVG
- * is sanitized first; the returned bytes are what gets stored.
+ * is sanitized first; `normalizeOriginal` then makes the stored bytes.
  */
 async function readImage(
   bytes: Buffer,
@@ -323,20 +328,48 @@ async function storeUpload(
       cause: err
     })
   }
-  const { bytes } = image
-  const key = imageKey(id, image.format)
   const readAt = performance.now()
 
-  // a resubmit stores the same staged bytes again
-  await storage.put(key, bytes, image.contentType, {
-    isOverwriteAllowed: true
-  })
+  let stored: NormalizedOriginal
+  try {
+    stored = await normalizeOriginal(image.bytes, image)
+  } catch (err) {
+    // a memory or CPU limit may pass on a retry, so the staged copy stays
+    if (!isUnreadableImageError(err)) {
+      throw new Error(
+        `"${filename}" couldn't be processed. Try saving again`,
+        { cause: err }
+      )
+    }
+    console.warn('Refused image upload:', {
+      id,
+      size: staged.length,
+      reason: 'normalize failed'
+    })
+    throw new RefusedUploadError(
+      `"${filename}" couldn't be processed. Try saving it again as a JPEG or PNG`,
+      { cause: err }
+    )
+  }
+  const { bytes } = stored
+  const key = imageKey(id, stored.format)
+  const normalizedAt = performance.now()
+
+  // normalizing is deterministic, so a resubmit stores the same file
+  await storage.put(
+    key,
+    bytes,
+    uploadFormats[stored.format]!.contentType,
+    {
+      isOverwriteAllowed: true
+    }
+  )
   const putAt = performance.now()
 
   // without variants the image is served through the optimizer until
   // the backfill writes them, so a failure here doesn't fail the save
   let variants: ImageVariants | undefined
-  if (image.format !== 'svg') {
+  if (stored.format !== 'svg') {
     try {
       variants = await generateImageVariants(id, bytes)
     } catch (err) {
@@ -347,19 +380,21 @@ async function storeUpload(
   console.info('Uploaded image:', {
     key,
     provider: storage.provider,
-    size: staged.length,
-    width: image.width,
-    height: image.height,
+    uploadedSize: staged.length,
+    storedSize: bytes.length,
+    width: stored.width,
+    height: stored.height,
     fetchMs: Math.round(fetchedAt - startedAt),
     readMs: Math.round(readAt - fetchedAt),
-    putMs: Math.round(putAt - readAt),
+    normalizeMs: Math.round(normalizedAt - readAt),
+    putMs: Math.round(putAt - normalizedAt),
     variantsMs: Math.round(performance.now() - putAt)
   })
   return {
     id,
-    format: image.format,
-    width: image.width,
-    height: image.height,
+    format: stored.format,
+    width: stored.width,
+    height: stored.height,
     originalFilename: filename,
     contentHash: createHash('sha256').update(bytes).digest('hex'),
     url: storage.publicUrl(key),
@@ -373,6 +408,25 @@ async function storeUpload(
  * url, and only when it lives on the active provider. Storage errors
  * are logged, not thrown.
  */
+/**
+ * Deletes an original no row points at: a resubmit stored under a
+ * format other than its row's, which code before normalizing wrote.
+ */
+export async function deleteOrphanedOriginal(
+  id: string,
+  format: ImageFormat
+) {
+  await assertAuthed()
+  if (!uuid.safeParse(id).success || !uploadFormats[format]) return
+  const key = imageKey(id.toLowerCase(), format)
+  try {
+    await storageAdapter().delete(key)
+    console.info('Deleted orphaned image original:', key)
+  } catch (err) {
+    console.error('Error deleting orphaned image original:', key, err)
+  }
+}
+
 export async function deleteImageFile(image: {
   id: string
   url: string

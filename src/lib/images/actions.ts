@@ -22,6 +22,7 @@ import {
 } from '@/lib/images/schemas/db'
 import {
   deleteImageFile,
+  deleteOrphanedOriginal,
   deleteStagedUpload,
   type UploadedImage,
   uploadFile,
@@ -75,10 +76,22 @@ function trackUpload(id?: string, options?: UploadOptions) {
       }
       return prepared.data
     },
-    create: (image: CreateImage) =>
-      createImage(image, (state) => {
+    create: async (image: CreateImage) => {
+      const saved = await createImage(image, (state) => {
         insert = state
       })
+      // the row keeps its own file, so this upload's goes
+      if (
+        insert === 'updated' &&
+        image.id &&
+        image.format &&
+        saved.format &&
+        saved.format !== image.format
+      ) {
+        await deleteOrphanedOriginal(image.id, image.format)
+      }
+      return saved
+    }
   }
 }
 

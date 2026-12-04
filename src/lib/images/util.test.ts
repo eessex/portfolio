@@ -9,7 +9,8 @@ import {
   ogImage,
   rasterUploadFormat,
   VARIANT_VERSION,
-  VARIANT_WIDTHS
+  VARIANT_WIDTHS,
+  writtenVariantWidths
 } from '@/lib/images/util'
 
 describe('formatMegabytes', () => {
@@ -71,6 +72,13 @@ describe('hasVariants', () => {
     )
   })
 
+  it('needs the original width from v3', () => {
+    const v3 = { url: original, format: 'jpeg', variantVersion: 3 }
+    expect(hasVariants(v3)).toBe(false)
+    expect(hasVariants({ ...v3, width: 1000 })).toBe(true)
+    expect(hasVariants({ ...v3, variantVersion: 2 })).toBe(true)
+  })
+
   it("leaves a newer version's widths to the optimizer", () => {
     expect(
       hasVariants({
@@ -86,6 +94,22 @@ describe('VARIANT_WIDTHS', () => {
   // a size change needs a new variant version
   it("matches next/image's sizes", () => {
     expect(VARIANT_WIDTHS).toEqual([...IMAGE_SIZES, ...DEVICE_SIZES])
+  })
+})
+
+describe('writtenVariantWidths', () => {
+  it('stops at the first width at or past the original from v3', () => {
+    expect(writtenVariantWidths(3, 700)).toEqual([192, 256, 640, 800])
+    expect(writtenVariantWidths(3, 800)).toEqual([192, 256, 640, 800])
+    expect(writtenVariantWidths(3, 4032)).toEqual([
+      192, 256, 640, 800, 1200, 1600
+    ])
+  })
+
+  it('writes every width before v3', () => {
+    expect(writtenVariantWidths(2, 700)).toEqual([
+      192, 256, 640, 800, 1200, 1600
+    ])
   })
 })
 
@@ -141,6 +165,19 @@ describe('imageVariantUrl', () => {
     )
   })
 
+  it("caps at a v3 row's last written width", () => {
+    expect(imageVariantUrl(original, 1600, 3, 700)).toBe(
+      'https://store.example/images/abc_v3_800.webp'
+    )
+    expect(imageVariantUrl(original, 640, 3, 700)).toBe(
+      'https://store.example/images/abc_v3_640.webp'
+    )
+    // older rows wrote every width
+    expect(imageVariantUrl(original, 1600, 2, 700)).toBe(
+      'https://store.example/images/abc_v2_1600.webp'
+    )
+  })
+
   it('names each version so caches miss', () => {
     expect(imageVariantUrl(original, 640, 2)).toBe(
       'https://store.example/images/abc_v2_640.webp'
@@ -162,6 +199,23 @@ describe('ogImage', () => {
       url: 'https://store.example/images/abc_v1_1200.webp',
       width: 1000,
       height: 500,
+      type: 'image/webp'
+    })
+  })
+
+  it("uses a narrow v3 original's last written width", () => {
+    expect(
+      ogImage({
+        url: original,
+        format: 'jpeg',
+        variantVersion: 3,
+        width: 700,
+        height: 700
+      })
+    ).toEqual({
+      url: 'https://store.example/images/abc_v3_800.webp',
+      width: 700,
+      height: 700,
       type: 'image/webp'
     })
   })

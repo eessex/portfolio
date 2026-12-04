@@ -71,7 +71,11 @@ export async function refreshImageVariants(image: {
       UPDATE images
       SET
         blur_data_url = ${variants.blurDataUrl},
-        variant_version = ${variants.variantVersion}
+        variant_version = ${variants.variantVersion},
+        -- together, as the backfill does: imageAspect() trusts them now
+        width = ${variants.width},
+        height = ${variants.height},
+        aspect = ${variants.width / variants.height}
       WHERE id = ${image.id}
         AND COALESCE(variant_version, 0) <= ${variants.variantVersion}
       RETURNING id

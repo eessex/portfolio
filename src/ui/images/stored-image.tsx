@@ -12,6 +12,8 @@ export interface StoredImageSource {
   url: string
   format?: string
   variantVersion?: number
+  /** the original's; v3+ variants need it to know their widths */
+  width?: number
   blurDataUrl?: string
 }
 
@@ -41,7 +43,12 @@ export function StoredImage({
     <NextImage
       src={image.url}
       loader={({ src, width }) =>
-        imageVariantUrl(src, width, image.variantVersion!)
+        imageVariantUrl(
+          src,
+          width,
+          image.variantVersion!,
+          image.width
+        )
       }
       placeholder={image.blurDataUrl ? 'blur' : 'empty'}
       blurDataURL={image.blurDataUrl}

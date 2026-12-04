@@ -90,15 +90,19 @@ export const MOBILE_CONTENT_SIZE = 'calc(100vw - 32px)'
 // widths per version, ascending; frozen once shipped
 const VARIANT_WIDTHS_BY_VERSION: Record<number, readonly number[]> = {
   1: [256, 640, 800, 1200, 1600],
-  2: [192, 256, 640, 800, 1200, 1600]
+  2: [192, 256, 640, 800, 1200, 1600],
+  3: [192, 256, 640, 800, 1200, 1600]
 }
 
 /** Bump with a new widths entry; rows regenerate on save. */
-export const VARIANT_VERSION = 2
+export const VARIANT_VERSION = 3
 
-export const VARIANT_QUALITY = 70
+export const VARIANT_QUALITY = 85
 
-/** The current version's widths; each upload is written once per width. */
+// from this version, no width past the first at or above the original's
+const CAPPED_WIDTHS_VERSION = 3
+
+/** The current version's widths; uploads get `writtenVariantWidths`. */
 export const VARIANT_WIDTHS =
   VARIANT_WIDTHS_BY_VERSION[VARIANT_VERSION]!
 
@@ -115,6 +119,17 @@ const ALL_VARIANT_WIDTHS = [
 /** A version's widths; an unknown one gets every known width. */
 export function variantWidths(version: number) {
   return VARIANT_WIDTHS_BY_VERSION[version] ?? ALL_VARIANT_WIDTHS
+}
+
+/** v3+ write widths only up to the first ≥ the original's. */
+export function writtenVariantWidths(
+  version: number,
+  originalWidth: number
+) {
+  const widths = variantWidths(version)
+  if (version < CAPPED_WIDTHS_VERSION) return widths
+  const last = widths.findIndex((w) => w >= originalWidth)
+  return last === -1 ? widths : widths.slice(0, last + 1)
 }
 
 // cached reads that embed images, through build_image_json
@@ -153,6 +168,8 @@ interface VariantImage {
   url: string
   format?: string
   variantVersion?: number
+  /** the original's, which decides its written widths from v3 */
+  width?: number
 }
 
 /** Sanitized on upload and served as-is: no variants, no optimizer. */
@@ -162,10 +179,13 @@ export function isSvg(image: { format?: string }) {
 
 /** Whether its WebP widths exist and are known, ie it skips the optimizer. */
 export function hasVariants(image: VariantImage) {
+  const version = image.variantVersion
   return (
     !!image.format &&
-    image.variantVersion !== undefined &&
-    image.variantVersion in VARIANT_WIDTHS_BY_VERSION
+    version !== undefined &&
+    version in VARIANT_WIDTHS_BY_VERSION &&
+    // guessed widths would request files never written
+    (version < CAPPED_WIDTHS_VERSION || !!image.width)
   )
 }
 
@@ -184,12 +204,15 @@ export function hasStaleVariants(image: {
 }
 
 /**
- * The smallest of the version's widths at least `width` wide, else
- * the largest. A variant is never wider than its original, so it may
- * be narrower.
+ * The smallest written width at least `width` wide, else the largest.
+ * A variant is never wider than its original, so it may be narrower.
  */
-export function variantWidth(width: number, version: number) {
-  const widths = variantWidths(version)
+export function variantWidth(
+  width: number,
+  version: number,
+  originalWidth = Infinity
+) {
+  const widths = writtenVariantWidths(version, originalWidth)
   return widths.find((w) => w >= width) ?? widths[widths.length - 1]!
 }
 
@@ -208,11 +231,15 @@ export function variantSuffix(width: number, version: number) {
 export function imageVariantUrl(
   originalUrl: string,
   width: number,
-  version: number
+  version: number,
+  originalWidth?: number
 ) {
   return originalUrl.replace(
     /\.[a-z0-9]+$/i,
-    variantSuffix(variantWidth(width, version), version)
+    variantSuffix(
+      variantWidth(width, version, originalWidth),
+      version
+    )
   )
 }
 
@@ -238,7 +265,8 @@ export function ogImage(image: SizedImage & VariantImage) {
     url: imageVariantUrl(
       image.url,
       OG_IMAGE_WIDTH,
-      image.variantVersion!
+      image.variantVersion!,
+      image.width
     ),
     width,
     height: Math.round(width / aspect),

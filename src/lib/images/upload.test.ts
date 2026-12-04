@@ -19,7 +19,8 @@ import {
   VARIANT_VERSION,
   VARIANT_VERSIONS,
   VARIANT_WIDTHS,
-  variantWidths
+  variantWidths,
+  writtenVariantWidths
 } from '@/lib/images/util'
 import { StoredFileTooLargeError } from '@/lib/storage/types'
 
@@ -172,12 +173,24 @@ describe('uploadFile', () => {
     )
   })
 
-  it('writes every variant width as WebP, never wider than the original', async () => {
+  it('writes variant widths as WebP up to the original, never wider', async () => {
     const res = await uploadStaged(
       await imageFile('jpeg', 'IMG_0001.JPG')
     )
 
-    for (const width of VARIANT_WIDTHS) {
+    const written = writtenVariantWidths(VARIANT_VERSION, 800)
+    expect(written).toEqual([192, 256, 640, 800])
+    for (const width of VARIANT_WIDTHS.filter(
+      (w) => !written.includes(w)
+    )) {
+      expect(mockPut).not.toHaveBeenCalledWith(
+        `images/${res.id}_v${VARIANT_VERSION}_${width}.webp`,
+        expect.anything(),
+        expect.anything(),
+        expect.anything()
+      )
+    }
+    for (const width of written) {
       const call = mockPut.mock.calls.find(
         ([key]) =>
           key === `images/${res.id}_v${VARIANT_VERSION}_${width}.webp`
@@ -213,7 +226,7 @@ describe('uploadFile', () => {
       width: 800,
       height: 600
     })
-    for (const width of VARIANT_WIDTHS) {
+    for (const width of writtenVariantWidths(VARIANT_VERSION, 800)) {
       const call = mockPut.mock.calls.find(
         ([key]) =>
           key === `images/${res.id}_v${VARIANT_VERSION}_${width}.webp`

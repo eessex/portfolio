@@ -1,6 +1,8 @@
 import { updateTag } from 'next/cache'
+import { z } from 'zod'
 
 import { sql } from '@/lib/db'
+import { runFormAction } from '@/lib/form-action'
 import {
   deleteImage,
   editImage,
@@ -14,13 +16,18 @@ import {
 } from '@/lib/images/fixtures'
 import { scheduleVariantRefresh } from '@/lib/images/refresh-variants'
 import type { CreateImage, Image } from '@/lib/images/schemas/db'
-import { deleteImageFile, uploadFile } from '@/lib/images/upload'
+import {
+  deleteImageFile,
+  deleteStagedUpload,
+  uploadFile
+} from '@/lib/images/upload'
 import { VARIANT_VERSION } from '@/lib/images/util'
 import { formDataFromObject, mockFile } from '@/test/helpers'
 
 jest.mock('@/lib/images/upload', () => ({
   uploadFile: jest.fn(),
-  deleteImageFile: jest.fn()
+  deleteImageFile: jest.fn(),
+  deleteStagedUpload: jest.fn()
 }))
 
 jest.mock('@/lib/images/refresh-variants', () => ({
@@ -28,6 +35,7 @@ jest.mock('@/lib/images/refresh-variants', () => ({
 }))
 
 const deleteImageFileMock = deleteImageFile as jest.Mock
+const deleteStagedUploadMock = jest.mocked(deleteStagedUpload)
 const uploadFileMock = uploadFile as jest.Mock
 const scheduleVariantRefreshMock = jest.mocked(scheduleVariantRefresh)
 
@@ -49,7 +57,12 @@ jest.mock('@/lib/db', () => ({
 const mockSql = jest.mocked(sql)
 
 describe('Image Actions', () => {
-  beforeEach(() => jest.clearAllMocks())
+  beforeEach(() => {
+    jest.clearAllMocks()
+    // drops Once values a test queued but never used
+    mockSql.mockReset()
+    uploadFileMock.mockReset()
+  })
 
   describe('#deleteImage', () => {
     it('can delete a image', async () => {
@@ -357,6 +370,166 @@ describe('Image Actions', () => {
     })
   })
 
+  describe('settling an upload with its save', () => {
+    const storedFile = {
+      id: uploadedFixture.id,
+      url: uploadedFixture.url,
+      format: 'jpeg',
+      variantVersion: undefined
+    }
+    // fresh each time: the upload strips its fields from the object
+    const newImageFields = () => ({
+      ...createImageFixture,
+      uploadId: UPLOAD_ID,
+      uploadFilename: 'uploaded-image.jpg'
+    })
+    const tooWide = { ...uploadedFixture, width: 12000, height: 600 }
+    const sqlText = (n: number) =>
+      (mockSql.mock.calls[n]?.[0] as unknown as string[]).join('')
+
+    it('deletes only the staged copy once the image is saved', async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql.mockResolvedValueOnce([imageFixture])
+
+      const res = await editImage(
+        formDataFromObject(newImageFields())
+      )
+
+      expect(res?.ok).toBe(true)
+      expect(deleteStagedUploadMock).toHaveBeenCalledWith(
+        uploadedFixture.id
+      )
+      expect(deleteImageFileMock).not.toHaveBeenCalled()
+    })
+
+    it('deletes the stored files but keeps the staged copy when validation fails', async () => {
+      uploadFileMock.mockResolvedValueOnce(tooWide)
+
+      const res = await editImage(
+        formDataFromObject(newImageFields())
+      )
+
+      expect(res?.ok).toBe(false)
+      expect(deleteImageFileMock).toHaveBeenCalledWith(storedFile)
+      // so a corrected resubmit can store it again
+      expect(deleteStagedUploadMock).not.toHaveBeenCalled()
+    })
+
+    it('keeps every file when the insert may still land', async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql.mockRejectedValueOnce(new Error('fetch failed'))
+      const warnSpy = jest
+        .spyOn(console, 'warn')
+        .mockImplementation(() => {})
+
+      const res = await editImage(
+        formDataFromObject(newImageFields())
+      )
+
+      expect(res?.ok).toBe(false)
+      expect(mockSql).toHaveBeenCalledTimes(1)
+      expect(deleteImageFileMock).not.toHaveBeenCalled()
+      expect(deleteStagedUploadMock).not.toHaveBeenCalled()
+      warnSpy.mockRestore()
+    })
+
+    it('settles a standalone inline save by whether it threw', async () => {
+      uploadFileMock.mockResolvedValueOnce(tooWide)
+
+      await expect(
+        saveImageFromFields(newImageFields())
+      ).rejects.toThrow()
+      expect(deleteImageFileMock).toHaveBeenCalledWith(storedFile)
+    })
+
+    it("removes an inline image's row and files when the parent form fails", async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql
+        .mockResolvedValueOnce([imageFixture]) // INSERT
+        .mockResolvedValueOnce([]) // DELETE
+
+      const res = await runFormAction({
+        formData: formDataFromObject(
+          Object.fromEntries(
+            Object.entries(newImageFields()).map(([key, value]) => [
+              `images[0].${key}`,
+              value
+            ])
+          )
+        ),
+        schema: z.object({ title: z.string() }),
+        itemType: 'projects',
+        prepare: async (data) => ({
+          ...data,
+          ...(await resolveOrderedImageIds(data))
+        }),
+        save: jest.fn(),
+        invalidate: jest.fn()
+      })
+
+      expect(res?.ok).toBe(false)
+      expect(sqlText(1)).toContain('DELETE FROM images')
+      expect(mockSql.mock.calls[1]).toContain(uploadedFixture.id)
+      expect(deleteImageFileMock).toHaveBeenCalledWith(storedFile)
+      expect(deleteStagedUploadMock).not.toHaveBeenCalled()
+    })
+
+    it('keeps the files when deleting the orphaned row fails', async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql
+        .mockResolvedValueOnce([imageFixture]) // INSERT
+        .mockRejectedValueOnce(new Error('DB down')) // DELETE
+      const errorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+
+      await runFormAction({
+        formData: formDataFromObject({}),
+        schema: z.object({ title: z.string() }),
+        itemType: 'projects',
+        prepare: async (data) => {
+          await saveImageFromFields(newImageFields())
+          return data
+        },
+        save: jest.fn(),
+        invalidate: jest.fn()
+      })
+
+      expect(deleteImageFileMock).not.toHaveBeenCalled()
+      errorSpy.mockRestore()
+    })
+
+    it('finishes an inline cleanup before a parent that failed early returns', async () => {
+      let finishUpload!: (value: unknown) => void
+      uploadFileMock.mockReturnValueOnce(
+        new Promise((resolve) => (finishUpload = resolve))
+      )
+
+      const errorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+      const res = runFormAction({
+        formData: formDataFromObject({ title: 'A project' }),
+        schema: z.object({ title: z.string() }),
+        itemType: 'projects',
+        prepare: async (data) => {
+          await Promise.all([
+            saveImageFromFields(newImageFields()),
+            Promise.reject(new Error('Bad link'))
+          ])
+          return data
+        },
+        save: jest.fn(),
+        invalidate: jest.fn()
+      })
+      setTimeout(() => finishUpload(tooWide), 10)
+
+      expect((await res)?.ok).toBe(false)
+      expect(deleteImageFileMock).toHaveBeenCalledWith(storedFile)
+      errorSpy.mockRestore()
+    })
+  })
+
   describe('#saveImageFromFields', () => {
     it('uploads the file and creates an image from raw fields', async () => {
       uploadFileMock.mockResolvedValueOnce(uploadedFixture)
@@ -556,9 +729,7 @@ describe('Image Actions', () => {
     })
 
     it('creates a new image from inline fields when a file is submitted', async () => {
-      uploadFileMock.mockResolvedValueOnce(
-        'https://example.com/uploaded.jpg'
-      )
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
       mockSql.mockResolvedValueOnce([
         {
           ...imageFixture,
@@ -580,9 +751,7 @@ describe('Image Actions', () => {
     })
 
     it('strips prefixed image fields but leaves the parent title untouched', async () => {
-      uploadFileMock.mockResolvedValueOnce(
-        'https://example.com/uploaded.jpg'
-      )
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
       mockSql.mockResolvedValueOnce([imageFixture])
 
       const data: Record<string, unknown> = {

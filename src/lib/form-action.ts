@@ -2,6 +2,7 @@ import type { z } from 'zod'
 
 import { assertAuthed, requireAuth } from '@/lib/auth/guard'
 import { itemFieldPrefix } from '@/lib/item-fields'
+import { withSaveScope } from '@/lib/save-scope'
 import type { ItemType } from '@/lib/schemas'
 import { itemTypeToLabel } from '@/lib/schemas'
 import type { FormResponse, FormState } from '@/lib/types'
@@ -46,7 +47,20 @@ interface RunFormActionOptions<S extends z.ZodTypeAny, T> {
   invalidate: (saved?: T) => void
 }
 
-export async function runFormAction<S extends z.ZodTypeAny, T>({
+export async function runFormAction<S extends z.ZodTypeAny, T>(
+  options: RunFormActionOptions<S, T>
+): Promise<FormResponse<T>> {
+  const denied = await requireAuth()
+  if (denied) return denied
+
+  // inline-created items wait on this form's outcome
+  return withSaveScope(
+    () => validateAndSave(options),
+    (res) => !!res?.ok
+  )
+}
+
+async function validateAndSave<S extends z.ZodTypeAny, T>({
   formData,
   schema,
   itemType,
@@ -55,9 +69,6 @@ export async function runFormAction<S extends z.ZodTypeAny, T>({
   save,
   invalidate
 }: RunFormActionOptions<S, T>): Promise<FormResponse<T>> {
-  const denied = await requireAuth()
-  if (denied) return denied
-
   let data: Record<string, unknown> = Object.fromEntries(formData)
   if (prepare) {
     try {
@@ -201,7 +212,8 @@ export async function resolveOrderedIds<T extends { id: string }>(
   const entries = extractIndexedGroups(data, name).filter(
     (entry) => entry.kind !== 'new' || !isBlankEntry(entry.fields)
   )
-  return Promise.all(
+  // settled, not Promise.all, so no save is still running on a throw
+  const results = await Promise.allSettled(
     entries.map((entry) =>
       entry.kind === 'existing'
         ? entry.id
@@ -211,6 +223,12 @@ export async function resolveOrderedIds<T extends { id: string }>(
           ).then((item) => item.id)
     )
   )
+  const ids: string[] = []
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason
+    ids.push(result.value)
+  }
+  return ids
 }
 
 interface RunDeleteActionOptions<T> {

@@ -22,6 +22,8 @@ import {
 } from '@/lib/images/schemas/db'
 import {
   deleteImageFile,
+  deleteStagedUpload,
+  type UploadedImage,
   uploadFile,
   type UploadOptions
 } from '@/lib/images/upload'
@@ -30,6 +32,7 @@ import {
   IMAGE_CACHE_TAGS,
   imageAspect
 } from '@/lib/images/util'
+import { onSaveOutcome, withSaveScope } from '@/lib/save-scope'
 import { MAX_STRING_LENGTH_SHORT } from '@/lib/schemas/primitives'
 import { formatDbResponseForClient } from '@/lib/util'
 
@@ -43,15 +46,64 @@ function invalidateImageTags() {
 }
 
 export async function editImage(formData: FormData, id?: string) {
+  const upload = trackUpload(id)
   return runFormAction({
     formData,
     schema: createImageSchema,
     itemType: 'images',
-    prepare: (data) => uploadNewFile(data, id),
+    prepare: upload.prepare,
     invalidate: invalidateImageTags,
     save: (image) =>
-      id ? updateImage(image, id) : createImage(image)
+      id ? updateImage(image, id) : upload.create(image)
   })
+}
+
+type InsertState = 'none' | 'sent' | 'done'
+
+/** Settles a new image's upload with the enclosing save's outcome. */
+function trackUpload(id?: string, options?: UploadOptions) {
+  let insert: InsertState = 'none'
+  return {
+    prepare: async (data: Record<string, unknown>) => {
+      const prepared = await uploadNewFile(data, id, options)
+      const { uploaded } = prepared
+      if (uploaded) {
+        onSaveOutcome((isCommitted) =>
+          settleUpload(uploaded, isCommitted, insert)
+        )
+      }
+      return prepared.data
+    },
+    create: async (image: CreateImage) => {
+      const saved = await createImage(image, () => {
+        insert = 'sent'
+      })
+      insert = 'done'
+      return saved
+    }
+  }
+}
+
+/**
+ * A kept save drops only the staged copy, which a failed one keeps
+ * for a resubmit. A failed save's files go too, and its row if it
+ * made one, unless its INSERT may still land.
+ */
+async function settleUpload(
+  uploaded: UploadedImage,
+  isCommitted: boolean,
+  insert: InsertState
+) {
+  const { id, url, format, variantVersion } = uploaded
+  if (isCommitted) return deleteStagedUpload(id)
+  if (insert === 'sent') {
+    console.warn('Kept files of an unconfirmed image insert:', id)
+    return
+  }
+  // throws before the files go, so a kept row keeps them
+  if (insert === 'done')
+    await sql`DELETE FROM images WHERE id = ${id}`
+  await deleteImageFile({ id, url, format, variantVersion })
 }
 
 const REPLACE_FILE_MESSAGE =
@@ -86,12 +138,12 @@ async function uploadNewFile(
     if (legacyFile instanceof File && legacyFile.size > 0) {
       throw new Error(RELOAD_MESSAGE)
     }
-    return data
+    return { data }
   }
 
   if (id) throw new Error(REPLACE_FILE_MESSAGE)
 
-  let uploaded: Awaited<ReturnType<typeof uploadFile>>
+  let uploaded: UploadedImage
   try {
     uploaded = await uploadFile(
       {
@@ -106,7 +158,7 @@ async function uploadNewFile(
   } catch (cause) {
     throw new Error('Failed to upload file.', { cause })
   }
-  return { ...data, ...uploaded }
+  return { data: { ...data, ...uploaded }, uploaded }
 }
 
 /**
@@ -120,15 +172,18 @@ export async function saveImageFromFields(
   id?: string,
   options?: UploadOptions
 ): Promise<Image> {
-  return saveItemFromFields({
-    id,
-    fields,
-    schema: createImageSchema,
-    itemType: 'images',
-    prepare: (data) => uploadNewFile(data, id, options),
-    create: createImage,
-    update: updateImage
-  })
+  const upload = trackUpload(id, options)
+  return withSaveScope(() =>
+    saveItemFromFields({
+      id,
+      fields,
+      schema: createImageSchema,
+      itemType: 'images',
+      prepare: upload.prepare,
+      create: upload.create,
+      update: updateImage
+    })
+  )
 }
 
 /**
@@ -193,7 +248,10 @@ export async function deleteImage(image: Image) {
   })
 }
 
-async function createImage(image: CreateImage) {
+async function createImage(
+  image: CreateImage,
+  onInsertSent?: () => void
+) {
   try {
     const { alt, caption, type, title } = toDbRow(image)
     // kept in step with width/height until the column is dropped;
@@ -201,6 +259,7 @@ async function createImage(image: CreateImage) {
     const aspect = aspectSchema.parse(
       imageAspect({ width: image.width, height: image.height })
     )
+    onInsertSent?.()
     const rows = await sql`
       INSERT INTO images (
         id,

@@ -5,6 +5,7 @@ import sharp from 'sharp'
 import {
   createImageUpload,
   deleteImageFile,
+  deleteStagedUpload,
   uploadFile,
   type UploadOptions
 } from '@/lib/images/upload'
@@ -105,7 +106,8 @@ describe('uploadFile', () => {
     expect(mockPut).toHaveBeenCalledWith(
       `images/${res.id}.jpg`,
       expect.any(Buffer),
-      'image/jpeg'
+      'image/jpeg',
+      { isOverwriteAllowed: true }
     )
     expect(res).toEqual({
       id: res.id,
@@ -256,7 +258,8 @@ describe('uploadFile', () => {
     expect(mockPut).toHaveBeenCalledWith(
       `images/${res.id}.png`,
       expect.any(Buffer),
-      'image/png'
+      'image/png',
+      { isOverwriteAllowed: true }
     )
   })
 
@@ -380,11 +383,24 @@ describe('uploadFile', () => {
     expect(uploadKey).toBe(`uploads/${res.id}`)
   })
 
-  it('deletes the staged upload after storing it', async () => {
+  it('keeps the staged upload after storing it, for a resubmit', async () => {
     const res = await uploadStaged(
       await imageFile('jpeg', 'IMG_0001.JPG')
     )
+    expect(mockDelete).not.toHaveBeenCalledWith(`uploads/${res.id}`)
+  })
+
+  it('deletes the staged upload once its image is saved', async () => {
+    const res = await uploadStaged(
+      await imageFile('jpeg', 'IMG_0001.JPG')
+    )
+    await deleteStagedUpload(res.id.toUpperCase())
     expect(mockDelete).toHaveBeenCalledWith(`uploads/${res.id}`)
+  })
+
+  it('ignores a staged upload id that is not a UUID', async () => {
+    await deleteStagedUpload('../images/x')
+    expect(mockDelete).not.toHaveBeenCalled()
   })
 
   it('deletes the staged upload when the image is refused', async () => {

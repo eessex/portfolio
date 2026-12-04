@@ -213,9 +213,9 @@ class RefusedUploadError extends Error {}
  * Validates a browser upload and writes the original to
  * `images/{id}.{ext}` under the id `createImageUpload` issued, so
  * every file derives from it. The row is inserted with this id
- * afterwards (see `createImage`). The staged file is deleted once
- * stored or refused, but kept after a storage error so a resave can
- * retry it (the sweep removes it if none does).
+ * afterwards (see `createImage`). Only a refused file's staged copy
+ * is deleted here; otherwise it stays for a resubmit until the save
+ * settles (`deleteStagedUpload`) or the sweep removes it.
  */
 export async function uploadFile(
   { uploadId, filename }: StagedUpload,
@@ -228,13 +228,12 @@ export async function uploadFile(
   }
   const id = uploadId.toLowerCase()
   const uploadKey = imageUploadKey(id)
-  const storage = storageAdapter()
-  let isStagedKept = false
   try {
     return await storeUpload(id, uploadKey, filename, isSvgAllowed)
   } catch (err) {
-    isStagedKept = !(err instanceof RefusedUploadError)
-    if (isStagedKept) {
+    if (err instanceof RefusedUploadError) {
+      await deleteStaged(uploadKey)
+    } else {
       console.error(
         'Error storing upload, kept staged:',
         uploadKey,
@@ -242,14 +241,21 @@ export async function uploadFile(
       )
     }
     throw err
-  } finally {
-    if (!isStagedKept) {
-      try {
-        await storage.delete(uploadKey)
-      } catch (err) {
-        console.error('Error deleting staged upload:', uploadKey, err)
-      }
-    }
+  }
+}
+
+/** Deletes a stored upload's staged copy once its image is saved. */
+export async function deleteStagedUpload(id: string) {
+  await assertAuthed()
+  if (!uuid.safeParse(id).success) return
+  await deleteStaged(imageUploadKey(id.toLowerCase()))
+}
+
+async function deleteStaged(uploadKey: string) {
+  try {
+    await storageAdapter().delete(uploadKey)
+  } catch (err) {
+    console.error('Error deleting staged upload:', uploadKey, err)
   }
 }
 
@@ -301,7 +307,10 @@ async function storeUpload(
   const key = imageKey(id, image.format)
   const readAt = performance.now()
 
-  await storage.put(key, bytes, image.contentType)
+  // a resubmit stores the same staged bytes again
+  await storage.put(key, bytes, image.contentType, {
+    isOverwriteAllowed: true
+  })
   const putAt = performance.now()
 
   // without variants the image is served through the optimizer until

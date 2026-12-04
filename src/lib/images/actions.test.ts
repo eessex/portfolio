@@ -18,6 +18,7 @@ import { scheduleVariantRefresh } from '@/lib/images/refresh-variants'
 import type { CreateImage, Image } from '@/lib/images/schemas/db'
 import {
   deleteImageFile,
+  deleteOrphanedOriginal,
   deleteStagedUpload,
   uploadFile
 } from '@/lib/images/upload'
@@ -27,6 +28,7 @@ import { formDataFromObject, mockFile } from '@/test/helpers'
 jest.mock('@/lib/images/upload', () => ({
   uploadFile: jest.fn(),
   deleteImageFile: jest.fn(),
+  deleteOrphanedOriginal: jest.fn(),
   deleteStagedUpload: jest.fn()
 }))
 
@@ -36,6 +38,7 @@ jest.mock('@/lib/images/refresh-variants', () => ({
 
 const deleteImageFileMock = deleteImageFile as jest.Mock
 const deleteStagedUploadMock = jest.mocked(deleteStagedUpload)
+const deleteOrphanedOriginalMock = jest.mocked(deleteOrphanedOriginal)
 const uploadFileMock = uploadFile as jest.Mock
 const scheduleVariantRefreshMock = jest.mocked(scheduleVariantRefresh)
 
@@ -517,6 +520,35 @@ describe('Image Actions', () => {
       expect(mockSql).toHaveBeenCalledTimes(1)
       expect(deleteImageFileMock).not.toHaveBeenCalled()
       expect(deleteStagedUploadMock).not.toHaveBeenCalled()
+    })
+
+    it("deletes a resubmit's original when the earlier row has another format", async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      // saved before normalizing, as a PNG
+      mockSql.mockResolvedValueOnce([
+        { ...imageFixture, format: 'png', is_inserted: false }
+      ])
+
+      const res = await editImage(
+        formDataFromObject(newImageFields())
+      )
+
+      expect(res?.ok).toBe(true)
+      expect(deleteOrphanedOriginalMock).toHaveBeenCalledWith(
+        uploadedFixture.id,
+        'jpeg'
+      )
+    })
+
+    it("keeps a resubmit's original when the earlier row has its format", async () => {
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql.mockResolvedValueOnce([
+        { ...imageFixture, format: 'jpeg', is_inserted: false }
+      ])
+
+      await editImage(formDataFromObject(newImageFields()))
+
+      expect(deleteOrphanedOriginalMock).not.toHaveBeenCalled()
     })
 
     it('keeps every file when the insert may still land', async () => {

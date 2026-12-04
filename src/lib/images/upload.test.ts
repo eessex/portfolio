@@ -1,10 +1,14 @@
 /** @jest-environment node */
+import { createHash } from 'node:crypto'
+
 import { after } from 'next/server'
 import sharp from 'sharp'
 
+import { normalizeOriginal } from '@/lib/images/normalize'
 import {
   createImageUpload,
   deleteImageFile,
+  deleteOrphanedOriginal,
   deleteStagedUpload,
   uploadFile,
   type UploadOptions
@@ -25,6 +29,14 @@ jest.mock('@/lib/images/util', () => ({
   // small enough to exceed with a few test frames
   MAX_ANIMATION_PIXELS: 2_000_000
 }))
+
+jest.mock('@/lib/images/normalize', () => {
+  const actual = jest.requireActual('@/lib/images/normalize')
+  return {
+    ...actual,
+    normalizeOriginal: jest.fn(actual.normalizeOriginal)
+  }
+})
 
 const mockPut = jest.fn()
 const mockDelete = jest.fn()
@@ -121,6 +133,44 @@ describe('uploadFile', () => {
       blurDataUrl: expect.stringMatching(/^data:image\/webp;base64,/),
       variantVersion: VARIANT_VERSION
     })
+  })
+
+  it('stores an opaque PNG photo as a JPEG, hashing the stored bytes', async () => {
+    const bytes = await sharp({
+      create: {
+        width: 800,
+        height: 600,
+        channels: 3,
+        background: '#000',
+        noise: { type: 'gaussian', mean: 128, sigma: 30 }
+      }
+    })
+      .png()
+      .toBuffer()
+
+    const res = await uploadStaged(
+      new File([new Uint8Array(bytes)], 'scan.png', {
+        type: 'image/png'
+      })
+    )
+
+    const call = mockPut.mock.calls.find(
+      ([key]) => key === `images/${res.id}.jpg`
+    )
+    expect(call?.[2]).toBe('image/jpeg')
+    const stored = call?.[1] as Buffer
+    expect(stored.length).toBeLessThan(bytes.length)
+    expect(res).toMatchObject({
+      format: 'jpeg',
+      url: `https://bucket.example/images/${res.id}.jpg`,
+      contentHash: createHash('sha256').update(stored).digest('hex')
+    })
+    expect(mockPut).not.toHaveBeenCalledWith(
+      `images/${res.id}.png`,
+      expect.anything(),
+      expect.anything(),
+      expect.anything()
+    )
   })
 
   it('writes variant widths as WebP up to the original, never wider', async () => {
@@ -461,6 +511,45 @@ describe('uploadFile', () => {
     errorSpy.mockRestore()
   })
 
+  it('deletes the staged upload when it fails to decode', async () => {
+    const bytes = Buffer.from(
+      await (await imageFile('jpeg', 'IMG_0001.JPG')).arrayBuffer()
+    )
+    const warnSpy = jest
+      .spyOn(console, 'warn')
+      .mockImplementation(() => {})
+
+    await expect(
+      uploadStaged(
+        new File(
+          [new Uint8Array(bytes.subarray(0, bytes.length / 2))],
+          'cut.jpg',
+          { type: 'image/jpeg' }
+        )
+      )
+    ).rejects.toThrow('"cut.jpg" couldn\'t be processed')
+    const [[uploadKey]] = mockRead.mock.calls
+    expect(mockDelete).toHaveBeenCalledWith(uploadKey)
+    warnSpy.mockRestore()
+  })
+
+  it('keeps the staged upload when normalizing runs out of memory', async () => {
+    jest
+      .mocked(normalizeOriginal)
+      .mockRejectedValueOnce(
+        new Error('vips_tracked_malloc: out of memory')
+      )
+    const errorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {})
+
+    await expect(
+      uploadStaged(await imageFile('jpeg', 'IMG_0001.JPG'))
+    ).rejects.toThrow('Try saving again')
+    expect(mockDelete).not.toHaveBeenCalled()
+    errorSpy.mockRestore()
+  })
+
   it('refuses an upload id that is not a UUID, without reading', async () => {
     await expect(
       uploadFile({ uploadId: '../images/x', filename: 'a.jpg' })
@@ -690,5 +779,20 @@ describe('deleteImageFile', () => {
       })
     ).resolves.toBeUndefined()
     errorSpy.mockRestore()
+  })
+})
+
+describe('deleteOrphanedOriginal', () => {
+  beforeEach(() => mockDelete.mockReset())
+
+  it('deletes only the original under that format', async () => {
+    const id = crypto.randomUUID()
+    await deleteOrphanedOriginal(id.toUpperCase(), 'jpeg')
+    expect(mockDelete.mock.calls).toEqual([[`images/${id}.jpg`]])
+  })
+
+  it('ignores an id that is not a UUID', async () => {
+    await deleteOrphanedOriginal('../x', 'jpeg')
+    expect(mockDelete).not.toHaveBeenCalled()
   })
 })

@@ -48,6 +48,7 @@ jest.mock('@vercel/analytics/next', () => ({ Analytics: () => null }))
 jest.mock('@vercel/speed-insights/next', () => ({
   SpeedInsights: () => null
 }))
+jest.mock('ai', () => ({ generateText: jest.fn() }))
 
 installAbortControllerMock()
 

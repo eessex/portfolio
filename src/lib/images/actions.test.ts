@@ -1,3 +1,4 @@
+import { generateText } from 'ai'
 import { updateTag } from 'next/cache'
 
 import { sql } from '@/lib/db'
@@ -17,6 +18,8 @@ import type { CreateImage, Image } from '@/lib/images/schemas/db'
 import { deleteImageFile, uploadFile } from '@/lib/images/upload'
 import { VARIANT_VERSION } from '@/lib/images/util'
 import { formDataFromObject, mockFile } from '@/test/helpers'
+
+const generateTextMock = jest.mocked(generateText)
 
 jest.mock('@/lib/images/upload', () => ({
   uploadFile: jest.fn(),
@@ -354,6 +357,75 @@ describe('Image Actions', () => {
 
       expect(res!.message).toBe('Failed to validate image.')
       expect(res!.errors).toEqual({ url: ['Required'] })
+    })
+  })
+
+  describe('generated alt text on upload', () => {
+    const env = process.env
+    const upload = (alt: string) =>
+      editImage(
+        formDataFromObject({
+          ...createImageFixture,
+          alt,
+          uploadId: UPLOAD_ID,
+          uploadFilename: 'uploaded-image.jpg'
+        })
+      )
+    const insertedAlt = () =>
+      (mockSql.mock.calls[0] as unknown as unknown[])[2]
+
+    beforeEach(() => {
+      process.env = {
+        ...env,
+        ALT_TEXT_MODEL: 'anthropic/claude-haiku-5.5'
+      }
+      uploadFileMock.mockResolvedValueOnce(uploadedFixture)
+      mockSql.mockResolvedValueOnce([imageFixture])
+    })
+
+    afterAll(() => {
+      process.env = env
+    })
+
+    it('fills a blank alt from the model', async () => {
+      generateTextMock.mockResolvedValueOnce({
+        text: 'A guitarist on a dark stage.'
+      } as Awaited<ReturnType<typeof generateText>>)
+
+      const res = await upload('')
+
+      expect(res?.ok).toBe(true)
+      expect(insertedAlt()).toBe('A guitarist on a dark stage.')
+      const { messages } = generateTextMock.mock.calls[0]![0]
+      expect(JSON.stringify(messages)).toContain(
+        'Caption: This is a new image for testing purposes.'
+      )
+    })
+
+    it('keeps the alt the admin wrote', async () => {
+      await upload('Written by hand')
+
+      expect(generateTextMock).not.toHaveBeenCalled()
+      expect(insertedAlt()).toBe('Written by hand')
+    })
+
+    it('still saves when generation fails', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation()
+      generateTextMock.mockRejectedValueOnce(new Error('no credits'))
+
+      const res = await upload('')
+
+      expect(res?.ok).toBe(true)
+      expect(insertedAlt()).toBe(null)
+      warn.mockRestore()
+    })
+
+    it('is off without ALT_TEXT_MODEL', async () => {
+      delete process.env.ALT_TEXT_MODEL
+
+      await upload('')
+
+      expect(generateTextMock).not.toHaveBeenCalled()
     })
   })
 

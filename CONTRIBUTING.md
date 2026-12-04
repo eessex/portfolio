@@ -68,6 +68,8 @@ pnpm migrate       # apply pending migrations to the database .env points at
 pnpm migrate --new-setup-code  # same, replacing a lost setup code
 pnpm run backfill-image-variants [--dry-run]     # write missing or outdated WebP variants, then redeploy
 pnpm run backfill-image-variants --prune [--dry-run]  # delete old variant versions (only once the redeploy is live)
+pnpm run image-alt-text export --out alt.csv     # list images with blank alt text; fill the alt column (by hand or with an AI assistant)
+pnpm run image-alt-text apply alt.csv [--dry-run]  # write the filled alt text to rows still blank, then redeploy
 pnpm run reset-password <email> [--url <site>]  # print a one-time password reset link (last-resort recovery)
 ```
 

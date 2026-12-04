@@ -10,6 +10,10 @@ import {
   runFormAction,
   saveItemFromFields
 } from '@/lib/form-action'
+import {
+  altTextImageUrl,
+  generateAltText
+} from '@/lib/images/alt-text'
 import { fetchImagesByIds } from '@/lib/images/data'
 import { scheduleVariantRefresh } from '@/lib/images/refresh-variants'
 import {
@@ -106,7 +110,32 @@ async function uploadNewFile(
   } catch (cause) {
     throw new Error('Failed to upload file.', { cause })
   }
-  return { ...data, ...uploaded }
+  return {
+    ...data,
+    ...uploaded,
+    alt: await uploadAltText(data, uploaded)
+  }
+}
+
+/** The admin's alt text, else one generated when that's turned on. */
+async function uploadAltText(
+  data: Record<string, unknown>,
+  uploaded: Awaited<ReturnType<typeof uploadFile>>
+) {
+  if (typeof data.alt === 'string' && data.alt.trim()) return data.alt
+  const imageUrl = altTextImageUrl(uploaded)
+  if (!imageUrl) return data.alt
+  const text = (value: unknown) =>
+    typeof value === 'string' && value.trim() ? value : undefined
+  const alt = await generateAltText({
+    imageUrl,
+    context: {
+      title: text(data.title),
+      caption: text(data.caption),
+      type: text(data.type)
+    }
+  })
+  return alt ?? data.alt
 }
 
 /**

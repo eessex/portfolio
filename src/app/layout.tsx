@@ -14,6 +14,9 @@ import { Loading } from '@/ui/loading'
 import { Nav } from '@/ui/nav/nav'
 import { ToastProvider } from '@/ui/toast/toast-context'
 
+// seconds; Fluid's default, which code keeps over dashboard limits
+export const maxDuration = 300
+
 export async function generateMetadata(): Promise<Metadata> {
   const siteSettings = await fetchCachedSiteSettings()
   const coverOgImage =

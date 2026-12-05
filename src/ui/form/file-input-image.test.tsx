@@ -4,8 +4,10 @@ import {
   screen,
   waitFor
 } from '@testing-library/react'
+import { Activity } from 'react'
 
 import { MAX_UPLOAD_FILE_SIZE } from '@/lib/images/util'
+import { getAbortControllers } from '@/test/__mocks__/browser/abortController'
 import { mockFile } from '@/test/helpers'
 import { FileInputImage } from '@/ui/form/file-input-image'
 import {
@@ -403,7 +405,9 @@ describe('FileInputImage', () => {
       const progress = await screen.findByRole('progressbar', {
         name: /uploading cat.jpg/i
       })
-      expect(progress).toHaveAttribute('value', '40')
+      await waitFor(() =>
+        expect(progress).toHaveAttribute('value', '40')
+      )
       expect(onBusyChange).toHaveBeenLastCalledWith(true)
       expect(
         container.querySelector('[data-uploading]')
@@ -492,6 +496,127 @@ describe('FileInputImage', () => {
       errorSpy.mockRestore()
     })
 
+    describe('hidden and shown again (a route Next keeps)', () => {
+      const revoked = new Set<string>()
+      let urlCount = 0
+
+      // fails to load a revoked URL, as a browser does
+      class RevocableImage extends LoadingImage {
+        override set src(value: string) {
+          queueMicrotask(() =>
+            revoked.has(value) ? this.onerror?.() : this.onload?.()
+          )
+        }
+      }
+
+      beforeEach(() => {
+        revoked.clear()
+        global.Image = RevocableImage as unknown as typeof Image
+        jest
+          .mocked(URL.createObjectURL)
+          .mockImplementation(() => `blob:preview-${++urlCount}`)
+        jest
+          .mocked(URL.revokeObjectURL)
+          .mockImplementation((url) => revoked.add(url))
+      })
+
+      afterEach(() => {
+        jest
+          .mocked(URL.createObjectURL)
+          .mockImplementation(() => 'blob:mock-preview')
+        jest.mocked(URL.revokeObjectURL).mockImplementation(() => {})
+      })
+
+      function renderIn(mode: 'visible' | 'hidden') {
+        return (
+          <Activity mode={mode}>
+            <FileInputImage label='Upload new image' />
+          </Activity>
+        )
+      }
+
+      it('keeps an uploaded file, its id and a live preview', async () => {
+        uploadImageFileMock.mockResolvedValueOnce('staged-id')
+        const { container, rerender } = render(renderIn('visible'))
+        fireEvent.change(screen.getByLabelText(/upload new image/i), {
+          target: { files: [mockFile('cat.jpg')] }
+        })
+        await waitFor(() =>
+          expect(hiddenValue(container, 'uploadId')).toBe('staged-id')
+        )
+
+        rerender(renderIn('hidden'))
+        rerender(renderIn('visible'))
+
+        const preview = await screen.findByAltText(
+          'Uploaded image preview'
+        )
+        await waitFor(() =>
+          expect(revoked.has(preview.getAttribute('src')!)).toBe(
+            false
+          )
+        )
+        expect(hiddenValue(container, 'uploadId')).toBe('staged-id')
+        expect(hiddenValue(container, 'uploadFilename')).toBe(
+          'cat.jpg'
+        )
+        expect(
+          screen.queryByText(/couldn.t be loaded/i)
+        ).not.toBeInTheDocument()
+        expect(uploadImageFileMock).toHaveBeenCalledTimes(1)
+      })
+
+      it('restarts an upload that hiding cut off', async () => {
+        uploadImageFileMock
+          .mockImplementationOnce(() => new Promise(() => {}))
+          .mockResolvedValueOnce('second-id')
+        const { container, rerender } = render(renderIn('visible'))
+        fireEvent.change(screen.getByLabelText(/upload new image/i), {
+          target: { files: [mockFile('cat.jpg')] }
+        })
+        await waitFor(() =>
+          expect(uploadImageFileMock).toHaveBeenCalledTimes(1)
+        )
+        const [, firstOptions] = uploadImageFileMock.mock.calls[0]!
+        const first = getAbortControllers().find(
+          (controller) => controller.signal === firstOptions?.signal
+        )
+
+        rerender(renderIn('hidden'))
+        expect(first?.abort).toHaveBeenCalled()
+        rerender(renderIn('visible'))
+
+        await waitFor(() =>
+          expect(hiddenValue(container, 'uploadId')).toBe('second-id')
+        )
+        expect(uploadImageFileMock).toHaveBeenCalledTimes(2)
+      })
+
+      it('restarts the progress bar from 0', async () => {
+        uploadImageFileMock
+          .mockImplementationOnce((_file, options) => {
+            options?.onProgress?.(80)
+            return new Promise(() => {})
+          })
+          .mockImplementationOnce(() => new Promise(() => {}))
+        const { rerender } = render(renderIn('visible'))
+        fireEvent.change(screen.getByLabelText(/upload new image/i), {
+          target: { files: [mockFile('cat.jpg')] }
+        })
+        await waitFor(() =>
+          expect(screen.getByRole('progressbar')).toHaveValue(80)
+        )
+
+        rerender(renderIn('hidden'))
+        rerender(renderIn('visible'))
+
+        await waitFor(() =>
+          expect(uploadImageFileMock).toHaveBeenCalledTimes(2)
+        )
+        expect(screen.getByRole('progressbar')).toHaveValue(0)
+      })
+    })
+
     it('reports busy from the pick, before the preview has loaded', () => {
       // never loads, so the upload never starts
       global.Image = class {
@@ -516,6 +641,12 @@ describe('FileInputImage', () => {
         container.querySelector('[data-uploading]')
       ).not.toBeNull()
       expect(uploadImageFileMock).not.toHaveBeenCalled()
+      // indeterminate, and focusable for a picker that can't close it
+      const progress = screen.getByRole('progressbar', {
+        name: 'Checking cat.jpg'
+      })
+      expect(progress).not.toHaveAttribute('value')
+      expect(progress).toHaveAttribute('tabindex', '-1')
     })
 
     it('does not upload a file the checks refuse', () => {

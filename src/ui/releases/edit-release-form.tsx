@@ -167,6 +167,7 @@ export function EditReleaseForm({
 }: EditReleaseFormProps) {
   return (
     <ItemEditForm
+      version={release?.updatedAt ?? release?.createdAt}
       path={PagePaths.releases}
       action={(formData) => editRelease(formData, release?.id)}
       deleteItem={release && (() => deleteRelease(release))}

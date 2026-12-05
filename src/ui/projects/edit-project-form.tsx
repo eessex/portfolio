@@ -180,9 +180,13 @@ export function EditProjectForm({
 
   return (
     <ItemEditForm
+      version={project?.updatedAt ?? project?.createdAt}
       path={PagePaths.projects}
       action={(formData) => save(formData, project?.id)}
       savedHref={savedHref(isDefaultProject, nextHref)}
+      createdInPlaceHref={
+        isDefaultProject ? `/${ABOUT_PATH}` : undefined
+      }
       deleteItem={
         isDeletable ? () => deleteProject(project) : undefined
       }

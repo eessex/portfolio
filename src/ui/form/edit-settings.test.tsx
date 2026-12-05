@@ -4,6 +4,7 @@ import {
   screen,
   waitFor
 } from '@testing-library/react'
+import { Activity } from 'react'
 
 import { imageFixture } from '@/lib/images/fixtures'
 import { linkFixture } from '@/lib/links/fixtures'
@@ -13,9 +14,10 @@ import { EditSettings } from '@/ui/form/edit-settings'
 import { ToastProvider } from '@/ui/toast/toast-context'
 
 const pushMock = jest.fn()
+const refreshMock = jest.fn()
 
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: pushMock })
+  useRouter: () => ({ push: pushMock, refresh: refreshMock })
 }))
 
 jest.mock('@/lib/site-settings/actions', () => ({
@@ -275,25 +277,62 @@ describe('EditSettings', () => {
       expect(pushMock).not.toHaveBeenCalled()
     })
 
-    it('remounts on the saved settings', async () => {
-      const { rerender } = renderComponent({ settings })
+    function editIn(
+      mode: 'visible' | 'hidden',
+      props: React.ComponentProps<typeof EditSettings>
+    ) {
+      return (
+        <ToastProvider>
+          <Activity mode={mode}>
+            <EditSettings {...props} />
+          </Activity>
+        </ToastProvider>
+      )
+    }
 
+    const savedSettings = {
+      ...settings,
+      // same second: the key needs milliseconds
+      updatedAt: new Date('2026-01-01T12:00:00.200Z')
+    }
+
+    it('waits until hidden to remount on the saved settings', async () => {
+      const { rerender } = render(editIn('visible', { settings }))
+      saveTitle()
+      await waitFor(() => expect(pushMock).toHaveBeenCalled())
+      const form = document.querySelector('form')
+
+      // the action's revalidated props, before the push lands
+      rerender(editIn('visible', { settings: savedSettings }))
+      expect(document.querySelector('form')).toBe(form)
+
+      rerender(editIn('hidden', { settings: savedSettings }))
+      rerender(editIn('visible', { settings: savedSettings }))
+      await waitFor(() =>
+        expect(document.querySelector('form')).not.toBe(form)
+      )
+      expect(refreshMock).not.toHaveBeenCalled()
+    })
+
+    it('waits for settings first-run setup created when shown again', async () => {
+      const { rerender } = render(editIn('visible', {}))
       saveTitle()
       await waitFor(() => expect(pushMock).toHaveBeenCalled())
 
-      const form = document.querySelector('form')
-      rerender(
-        <ToastProvider>
-          <EditSettings
-            settings={{
-              ...settings,
-              // same second: the key needs milliseconds
-              updatedAt: new Date('2026-01-01T12:00:00.200Z')
-            }}
-          />
-        </ToastProvider>
+      rerender(editIn('hidden', {}))
+      rerender(editIn('visible', {}))
+
+      await waitFor(() =>
+        expect(refreshMock).toHaveBeenCalledTimes(1)
       )
-      expect(document.querySelector('form')).not.toBe(form)
+      expect(
+        screen.getByText(/loading saved changes/i)
+      ).toBeInTheDocument()
+
+      rerender(editIn('visible', { settings: savedSettings }))
+      expect(
+        screen.getByLabelText(/^site title/i)
+      ).toBeInTheDocument()
     })
   })
 

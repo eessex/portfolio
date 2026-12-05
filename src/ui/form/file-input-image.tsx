@@ -27,6 +27,7 @@ import {
   uploadImageFile
 } from '@/ui/images/direct-upload'
 import { useNamePrefix } from '@/ui/item-picker/name-prefix'
+import { useObjectUrl } from '@/ui/use-object-url'
 
 /**
  * Marks a file input whose picked file has no upload id yet (still
@@ -72,7 +73,10 @@ export function FileInputImage({
 }) {
   const acceptedTypes = acceptedImageTypes(isSvgAllowed)
   const [file, setFile] = useState<File | null>(null)
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  // made by an effect, so it's fresh again after the page is shown
+  const previewUrl = useObjectUrl(file)
+  // the picked file once its size checks pass; only then does it upload
+  const [checkedFile, setCheckedFile] = useState<File | null>(null)
   const savedAspect = image?.url ? imageAspect(image) : undefined
   const [_aspectRatio, setAspectRatio] = useState<number | undefined>(
     savedAspect
@@ -82,17 +86,14 @@ export function FileInputImage({
   )
   const [loadError, setLoadError] = useState<string | null>(null)
   const [uploadId, setUploadId] = useState<string | null>(null)
-  // 0–100 while uploading, else null
+  // 0–100 once the upload reports progress
   const [progress, setProgress] = useState<number | null>(null)
-  const uploadRef = useRef<{
-    file: File
-    controller: AbortController
-  } | null>(null)
   const namePrefix = useNamePrefix()
-  const isUploading = progress !== null
   // from the pick, not just the upload: until the id arrives the form
   // has nothing to submit for this file
   const isBusy = !!file && !uploadId
+  const isUploading =
+    !!checkedFile && checkedFile === file && !uploadId
   // A file input's value can only be cleared via the live DOM node
   // (React can't set it), so keep a ref to reset it when the preview is
   // cleared, otherwise the input keeps showing the old filename.
@@ -107,9 +108,8 @@ export function FileInputImage({
     if (inputRef.current) inputRef.current.value = ''
   }
 
-  function cancelUpload() {
-    uploadRef.current?.controller.abort()
-    uploadRef.current = null
+  function resetUpload() {
+    setCheckedFile(null)
     setUploadId(null)
     setProgress(null)
   }
@@ -118,61 +118,25 @@ export function FileInputImage({
     onBusyChange?.(isBusy)
   }, [isBusy, onBusyChange])
 
-  // abort an in-flight upload on unmount
-  useEffect(() => () => uploadRef.current?.controller.abort(), [])
+  const reportChange = useEffectEvent(
+    (fileName: string, aspectRatio: number | undefined) =>
+      onChange?.(fileName, aspectRatio, true)
+  )
 
-  // an effect event: the preview effect re-runs only on its own deps
-  const startUpload = useEffectEvent(function startUpload(
-    selectedFile: File,
-    onError: (message: string) => void
-  ) {
-    // the preview effect re-runs when `onChange` changes identity
-    if (uploadRef.current?.file === selectedFile) return
-    uploadRef.current?.controller.abort()
-    const controller = new AbortController()
-    uploadRef.current = { file: selectedFile, controller }
-    setUploadId(null)
-    setProgress(0)
-    uploadImageFile(selectedFile, {
-      isSvgAllowed,
-      signal: controller.signal,
-      onProgress: (percentage) => {
-        if (!controller.signal.aborted) setProgress(percentage)
-      }
-    }).then(
-      (id) => {
-        if (controller.signal.aborted) return
-        setUploadId(id)
-        setProgress(null)
-      },
-      (err: unknown) => {
-        if (controller.signal.aborted) return
-        console.error('Image upload failed:', err)
-        onError(
-          err instanceof ImageUploadError
-            ? err.message
-            : `"${selectedFile.name}" couldn't be uploaded. Check your connection and choose it again.`
-        )
-      }
-    )
+  const rejectFile = useEffectEvent((message: string) => {
+    resetUpload()
+    setFile(null)
+    setImageUrl(undefined)
+    setAspectRatio(undefined)
+    setLoadError(message)
+    onChange?.('', undefined, true)
+    clearFileInput()
   })
 
+  // once per picked file: a page shown again keeps its checked file
   useEffect(() => {
-    if (!file || !previewUrl) {
-      return
-    }
-    function rejectFile(message: string) {
-      cancelUpload()
-      setPreviewUrl(null)
-      setFile(null)
-      setImageUrl(undefined)
-      setAspectRatio(undefined)
-      setLoadError(message)
-      onChange?.('', undefined, true)
-      clearFileInput()
-    }
+    if (!file || !previewUrl || checkedFile === file) return
     const img = new Image()
-    img.src = previewUrl
     img.onload = () => {
       const width = img.naturalWidth
       const height = img.naturalHeight
@@ -190,34 +154,59 @@ export function FileInputImage({
       // the preview, the server reads its real shape
       const ratio = width && height ? width / height : 1
       setAspectRatio(ratio)
-      onChange?.(file.name, ratio, true)
-      startUpload(file, rejectFile)
+      reportChange(file.name, ratio)
+      setCheckedFile(file)
     }
     img.onerror = () => {
       rejectFile(
         `"${file.name}" couldn't be loaded as an image. Choose a different file.`
       )
     }
+    img.src = previewUrl
     return () => {
       img.onload = null
       img.onerror = null
     }
-  }, [file, previewUrl, onChange])
+  }, [file, previewUrl, checkedFile])
 
+  // hiding the page aborts it; showing it again restarts it
   useEffect(() => {
-    return () => {
-      if (previewUrl) {
-        URL.revokeObjectURL(previewUrl)
+    if (!checkedFile || checkedFile !== file || uploadId) return
+    const controller = new AbortController()
+    uploadImageFile(checkedFile, {
+      isSvgAllowed,
+      signal: controller.signal,
+      onProgress: (percentage) => {
+        if (!controller.signal.aborted) setProgress(percentage)
       }
+    }).then(
+      (id) => {
+        if (controller.signal.aborted) return
+        setUploadId(id)
+        setProgress(null)
+      },
+      (err: unknown) => {
+        if (controller.signal.aborted) return
+        console.error('Image upload failed:', err)
+        rejectFile(
+          err instanceof ImageUploadError
+            ? err.message
+            : `"${checkedFile.name}" couldn't be uploaded. Check your connection and choose it again.`
+        )
+      }
+    )
+    return () => {
+      controller.abort()
+      // a restart reports from 0, not the cut-off attempt's progress
+      setProgress(null)
     }
-  }, [previewUrl])
+  }, [checkedFile, file, uploadId, isSvgAllowed])
 
   function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const selectedFile = e.target.files?.[0] ?? null
     setLoadError(null)
-    cancelUpload()
+    resetUpload()
     if (!selectedFile) {
-      setPreviewUrl(null)
       setAspectRatio(imageUrl ? savedAspect : undefined)
       onChange?.('', undefined, true)
       setFile(null)
@@ -230,7 +219,6 @@ export function FileInputImage({
         ? `"${selectedFile.name}" is too large. Choose a file under ${formatMegabytes(MAX_UPLOAD_FILE_SIZE)}.`
         : null
     if (fileError) {
-      setPreviewUrl(null)
       setAspectRatio(imageUrl ? savedAspect : undefined)
       setFile(null)
       setLoadError(fileError)
@@ -239,14 +227,11 @@ export function FileInputImage({
       e.target.value = ''
       return
     }
-    const url = URL.createObjectURL(selectedFile)
-    setPreviewUrl(url)
     setFile(selectedFile)
   }
 
   function onRemovePreviewImage() {
-    cancelUpload()
-    setPreviewUrl(null)
+    resetUpload()
     setAspectRatio(imageUrl ? savedAspect : undefined)
     onChange?.('', undefined, true)
     setFile(null)
@@ -300,17 +285,20 @@ export function FileInputImage({
           />
         </>
       )}
-      {isUploading && (
+      {file && !uploadId && (
         <progress
           className={styles['upload-progress']}
           max={100}
-          value={progress}
-          aria-label={`Uploading ${file?.name ?? 'image'}`}
+          // indeterminate while the file is checked
+          value={isUploading ? (progress ?? 0) : undefined}
+          // focused when a picker can't close this draft yet
+          tabIndex={-1}
+          aria-label={`${isUploading ? 'Uploading' : 'Checking'} ${file.name}`}
         >
-          {Math.round(progress)}%
+          {isUploading && `${Math.round(progress ?? 0)}%`}
         </progress>
       )}
-      {(previewUrl || imageUrl) && (
+      {(file || imageUrl) && (
         <>
           <figure
             className={clsx(styles['image-preview'], 'item-preview')}
@@ -330,7 +318,7 @@ export function FileInputImage({
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={previewUrl || imageUrl}
+                src={file ? previewUrl : imageUrl}
                 alt='Uploaded image preview'
               />
             </button>
@@ -341,7 +329,7 @@ export function FileInputImage({
               aria-expanded={isExpanded}
               type='button'
               onClick={
-                previewUrl ? onRemovePreviewImage : onRemoveSavedImage
+                file ? onRemovePreviewImage : onRemoveSavedImage
               }
               className='button-icon button-primary'
             >
@@ -357,10 +345,10 @@ export function FileInputImage({
           name: attributes?.name || 'file',
           type: 'file',
           accept: acceptedTypes.join(','),
-          hidden: !!(previewUrl || imageUrl),
+          hidden: !!(file || imageUrl),
           // Required only until an image is chosen unless the caller overrides
           required:
-            attributes?.required !== false && !previewUrl && !imageUrl
+            attributes?.required !== false && !file && !imageUrl
         }}
         className={className}
         description={description}

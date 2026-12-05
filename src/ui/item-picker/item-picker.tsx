@@ -375,6 +375,16 @@ export function ItemPicker<
     isOrderFixed: !!sortBy,
     orderGroup: defaultOrder?.group,
     isBlankDraftDiscarded: isCreateFormAlwaysOpen,
+    // show what it's waiting on
+    onBusyDraftKept: (tempId) => {
+      const fieldset = getFieldset(tempId)
+      ;(
+        fieldset?.querySelector<HTMLElement>('progress') ??
+        fieldset?.querySelector<HTMLElement>(
+          'input:not([type="hidden"]), select, textarea'
+        )
+      )?.focus()
+    },
     validation: {
       validateEntryStrict,
       clearErrors,
@@ -689,6 +699,19 @@ export function ItemPicker<
     entry: Draft<TEmbeddedItem, TPage>,
     submitIndex: number
   ) {
+    // its chip would show a blank item the server then drops
+    if (
+      entry.kind === 'new' &&
+      !entry.isTouched &&
+      !hasEntryContent(entry.tempId)
+    ) {
+      getFieldset(entry.tempId)
+        ?.querySelector<HTMLElement>(
+          'input:not([type="hidden"]), select, textarea'
+        )
+        ?.focus()
+      return
+    }
     if (!saveDraft(entry, submitIndex)) return
     // Multi: reopen an empty editor for the next item after a new one,
     // or after an edit in create mode. Otherwise (and always when

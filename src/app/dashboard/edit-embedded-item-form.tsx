@@ -13,6 +13,10 @@ import type { EmbeddedItem, FormResponse } from '@/lib/types'
 import { EditEmbedCode } from '@/ui/embed-codes/edit-embed-code-form'
 import { Form, useFormErrors } from '@/ui/form/form'
 import styles from '@/ui/form/form.module.scss'
+import {
+  SavedItemPending,
+  useRebuildAfterSave
+} from '@/ui/form/rebuild-after-save'
 import { EditImage } from '@/ui/images/edit-image-form'
 import { DeleteItemButton } from '@/ui/items/delete-item-button'
 import { EditLink } from '@/ui/links/edit-link-form'
@@ -70,10 +74,14 @@ export function EditEmbeddedItemForm<
 }) {
   const router = useRouter()
   const redirectTo = dashboardUrl(itemType)
+  const { formKey, status, markSaved, retry } = useRebuildAfterSave(
+    item?.updatedAt ?? item?.createdAt
+  )
 
   async function handleSubmit(formData: FormData) {
     const res = await editItem(formData, item?.id)
     if (res?.ok && res.res) {
+      markSaved()
       router.push(redirectTo)
     }
     return res
@@ -81,9 +89,13 @@ export function EditEmbeddedItemForm<
 
   return (
     <>
-      <Form action={handleSubmit}>
-        <EmbeddedItemFormFields item={item} itemType={itemType} />
-      </Form>
+      {status === 'ready' ? (
+        <Form key={formKey} action={handleSubmit}>
+          <EmbeddedItemFormFields item={item} itemType={itemType} />
+        </Form>
+      ) : (
+        <SavedItemPending status={status} onRetry={retry} />
+      )}
 
       {item && deleteItem && (
         <div className={styles['delete-button-container']}>

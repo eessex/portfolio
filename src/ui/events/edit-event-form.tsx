@@ -133,6 +133,7 @@ function EventFormFields({ event }: EditEventFormProps) {
 export function EditEventForm({ event }: EditEventFormProps) {
   return (
     <ItemEditForm
+      version={event?.updatedAt ?? event?.createdAt}
       path={PagePaths.events}
       action={(formData) => editEvent(formData, event?.id)}
       deleteItem={event && (() => deleteEvent(event))}

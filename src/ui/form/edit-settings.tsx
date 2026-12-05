@@ -18,6 +18,10 @@ import { FieldErrorList } from '@/ui/form/field-error-list'
 import { Form, useFormErrors } from '@/ui/form/form'
 import { Input } from '@/ui/form/input'
 import { InputLabel } from '@/ui/form/input-label'
+import {
+  SavedItemPending,
+  useRebuildAfterSave
+} from '@/ui/form/rebuild-after-save'
 import { EditImage } from '@/ui/images/edit-image-form'
 import {
   formatImageResult,
@@ -216,19 +220,26 @@ export function EditSettings({
   defaultTitle?: string
 }) {
   const router = useRouter()
+  // first-run setup creates the settings here
+  const { formKey, status, markSaved, retry } = useRebuildAfterSave(
+    settings?.updatedAt ?? settings?.createdAt,
+    true
+  )
 
   async function handleSubmit(formData: FormData) {
     const res = await editSiteSettings(formData, settings?.id)
     if (res?.ok) {
+      markSaved()
       router.push(isAboutCreated ? '/' : editUrl(`/${ABOUT_PATH}`))
     }
     return res
   }
 
+  if (status !== 'ready') {
+    return <SavedItemPending status={status} onRetry={retry} />
+  }
   return (
-    // remounted per save, so pickers drop their submitted drafts for
-    // the saved items and the form's clean baseline matches them
-    <Form key={settings?.updatedAt?.getTime()} action={handleSubmit}>
+    <Form key={formKey} action={handleSubmit}>
       <SettingsFormFields
         settings={settings}
         navStatuses={navStatuses}

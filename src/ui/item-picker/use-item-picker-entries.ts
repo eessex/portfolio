@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import type { EmbeddedItem, PageItemClient } from '@/lib/types'
 import {
@@ -36,6 +36,8 @@ interface UseItemPickerEntriesOptions<TItem> {
    * touched: an always-open form has no Cancel.
    */
   isBlankDraftDiscarded?: boolean
+  /** A busy draft refused to close (`closeDraft`). */
+  onBusyDraftKept?: (tempId: string) => void
   validation: EntryValidation
 }
 
@@ -53,6 +55,7 @@ export function useItemPickerEntries<
   orderGroup,
   isOrderFixed,
   isBlankDraftDiscarded,
+  onBusyDraftKept,
   validation: {
     validateEntryStrict,
     clearErrors,
@@ -83,20 +86,6 @@ export function useItemPickerEntries<
   const [busyEntries, setBusyEntries] = useState<
     Record<string, boolean>
   >({})
-
-  const entriesRef = useRef(entries)
-  useEffect(() => {
-    entriesRef.current = entries
-  }, [entries])
-  useEffect(() => {
-    return () => {
-      entriesRef.current.forEach((entry) => {
-        if (isDraft(entry) && entry.previewUrl) {
-          URL.revokeObjectURL(entry.previewUrl)
-        }
-      })
-    }
-  }, [])
 
   // Draft entries (new + edited-existing) both carry a mounted fieldset.
   const drafts = entries.filter(isDraft)
@@ -216,10 +205,9 @@ export function useItemPickerEntries<
     return { tempId: `new-${seq}`, seq }
   }
 
-  /** Releases an entry's side resources: preview URL, errors, busy flag. */
+  /** Releases an entry's side resources: errors, busy flag. */
   function disposeEntry(entry: Entry) {
     if (!isDraft(entry)) return
-    if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
     clearErrors(entry.tempId)
     setBusyEntries((current) => {
       if (!(entry.tempId in current)) return current
@@ -379,7 +367,7 @@ export function useItemPickerEntries<
    * Validates a single draft entry and, on success, collapses it into
    * its saved state — the fieldset stays mounted, hidden, and renders
    * a chip in its place. Snapshots the fieldset's values (`summaryData`)
-   * and, for any picked file, a `previewUrl`, since the collapsed chip
+   * and any picked file (`previewFile`), since the collapsed chip
    * renders from state rather than reading the (now hidden, and
    * ref-only-outside-render) fieldset directly.
    */
@@ -393,14 +381,12 @@ export function useItemPickerEntries<
       entry.tempId,
       submitIndex
     )
-    const previewUrl = file ? URL.createObjectURL(file) : undefined
-
     setEntries((current) =>
       keepDefaultOrder(
         current,
         current.map((s) =>
           isDraft(s) && s.tempId === entry.tempId
-            ? { ...s, isSaved: true, previewUrl, summaryData }
+            ? { ...s, isSaved: true, previewFile: file, summaryData }
             : s
         )
       )
@@ -409,21 +395,19 @@ export function useItemPickerEntries<
   }
 
   /**
-   * Reopens a saved draft. Revokes its preview URL (Save makes a new
-   * one); keeps `summaryData` for default ordering.
+   * Reopens a saved draft; keeps `summaryData` for default ordering.
    */
   function editDraft(entry: Draft<TEmbeddedItem, TPage>): boolean {
     // Keeps `isTouched`: the entry has content, so toggling back to
     // search should still fold it to a chip.
     if (!closeOpenDrafts()) return false
-    if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl)
     setEntries((current) =>
       current.map((s) =>
         isDraft(s) && s.tempId === entry.tempId
           ? {
               ...s,
               isSaved: false,
-              previewUrl: undefined
+              previewFile: undefined
             }
           : s
       )
@@ -435,11 +419,16 @@ export function useItemPickerEntries<
    * Closes an open editor, validating first — only an untouched new
    * draft with nothing entered is dropped unchecked. A valid untouched edit
    * reverts; anything else saves to its chip. Returns how it closed,
-   * or `undefined` if invalid (left open with its errors).
+   * or `undefined` if invalid (left open with its errors) or busy.
    */
   function closeDraft(
     entry: Draft<TEmbeddedItem, TPage>
   ): 'discarded' | 'saved' | undefined {
+    // an upload still in flight: a collapsed draft would hide its outcome
+    if (busyEntries[entry.tempId]) {
+      onBusyDraftKept?.(entry.tempId)
+      return undefined
+    }
     if (
       entry.kind === 'new' &&
       (!entry.isTouched ||

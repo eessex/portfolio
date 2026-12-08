@@ -16,9 +16,8 @@ interface DraftFields {
    * Set once the user edits any field in the entry's fieldset.
    */
   isTouched?: boolean
-  /** Object URL for the entry's picked file, created on Save and
-   * revoked on Edit/remove. */
-  previewUrl?: string
+  /** The picked file, snapshotted on Save for the chip's thumbnail. */
+  previewFile?: File
   /**
    * Normalized field values snapshotted on Save for the chip to render
    * (can't read the fieldset ref during render). Kept on reopen for

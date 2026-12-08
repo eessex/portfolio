@@ -298,34 +298,6 @@ describe('useItemPickerEntries', () => {
       ])
       expect(validation.clearErrors).toHaveBeenCalledWith(tempId)
     })
-
-    it('revokes the preview url of a saved draft being reverted', () => {
-      const file = new File(['x'], 'a.png', { type: 'image/png' })
-      const { result } = setup({
-        existingItems: [venueFixtureAlpha],
-        validation: makeValidation({ file })
-      })
-
-      act(() => {
-        result.current.editExisting(venueFixtureAlpha.id)
-      })
-      const draft = result.current.entries[0]
-      act(() => {
-        result.current.saveDraft(
-          draft as Extract<
-            (typeof result.current.entries)[number],
-            { kind: 'editing' }
-          >,
-          0
-        )
-      })
-      const saved = result.current.entries[0]
-      act(() => result.current.revertEditingEntry(saved))
-
-      expect(URL.revokeObjectURL).toHaveBeenCalledWith(
-        'blob:mock-preview'
-      )
-    })
   })
 
   describe('markEntryTouched', () => {
@@ -393,11 +365,11 @@ describe('useItemPickerEntries', () => {
       expect(result.current.entries[0]).toMatchObject({
         isSaved: true,
         summaryData: { name: 'Saved Venue' },
-        previewUrl: undefined
+        previewFile: undefined
       })
     })
 
-    it('creates a preview object URL when the entry carries a file', () => {
+    it('snapshots a picked file for the chip, without a URL of its own', () => {
       const file = new File(['x'], 'a.png', { type: 'image/png' })
       const { result } = setup({
         isCreateFirst: true,
@@ -412,15 +384,16 @@ describe('useItemPickerEntries', () => {
         result.current.saveDraft(draft, 0)
       })
 
-      expect(URL.createObjectURL).toHaveBeenCalledWith(file)
+      // the chip makes it (`useObjectUrl`), so a shown-again page gets a live one
+      expect(URL.createObjectURL).not.toHaveBeenCalled()
       expect(result.current.entries[0]).toMatchObject({
-        previewUrl: 'blob:mock-preview'
+        previewFile: file
       })
     })
   })
 
   describe('editDraft', () => {
-    it('re-opens a saved draft and revokes its preview url', () => {
+    it('re-opens a saved draft and drops its preview file', () => {
       const file = new File(['x'], 'a.png', { type: 'image/png' })
       const { result } = setup({
         isCreateFirst: true,
@@ -440,12 +413,9 @@ describe('useItemPickerEntries', () => {
 
       act(() => result.current.editDraft(saved))
 
-      expect(URL.revokeObjectURL).toHaveBeenCalledWith(
-        'blob:mock-preview'
-      )
       expect(result.current.entries[0]).toMatchObject({
         isSaved: false,
-        previewUrl: undefined,
+        previewFile: undefined,
         // kept for default ordering
         summaryData: { name: 'A Venue' }
       })
@@ -648,40 +618,6 @@ describe('useItemPickerEntries', () => {
       const [first, second] = result.current.entries
       expect(result.current.entryIndex(first)).toBe(0)
       expect(result.current.entryIndex(second)).toBe(1)
-    })
-  })
-
-  describe('object URL cleanup on unmount', () => {
-    it('revokes every saved draft preview url when the picker unmounts', () => {
-      const file = new File(['x'], 'a.png', { type: 'image/png' })
-      const { result, unmount } = setup({
-        isCreateFirst: true,
-        validation: makeValidation({ file })
-      })
-      const draft = result.current.entries[0] as Extract<
-        (typeof result.current.entries)[number],
-        { kind: 'new' }
-      >
-      act(() => {
-        result.current.saveDraft(draft, 0)
-      })
-      ;(URL.revokeObjectURL as jest.Mock).mockClear()
-
-      unmount()
-
-      expect(URL.revokeObjectURL).toHaveBeenCalledWith(
-        'blob:mock-preview'
-      )
-    })
-
-    it('does not attempt to revoke entries with no preview url', () => {
-      const { unmount } = setup({
-        existingItems: [venueFixtureAlpha]
-      })
-
-      unmount()
-
-      expect(URL.revokeObjectURL).not.toHaveBeenCalled()
     })
   })
 

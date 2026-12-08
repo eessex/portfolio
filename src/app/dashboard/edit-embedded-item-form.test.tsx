@@ -4,6 +4,7 @@ import {
   screen,
   waitFor
 } from '@testing-library/react'
+import { Activity } from 'react'
 
 import { EditEmbeddedItemForm } from '@/app/dashboard/edit-embedded-item-form'
 import { EmbeddedItemTypes } from '@/lib/schemas'
@@ -11,7 +12,7 @@ import { venueFixtureAlpha } from '@/lib/venues/fixtures'
 import { ToastProvider } from '@/ui/toast/toast-context'
 
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: jest.fn() })
+  useRouter: () => ({ push: jest.fn(), refresh: jest.fn() })
 }))
 
 jest.mock('@/lib/db', () => ({
@@ -111,5 +112,46 @@ describe('EditEmbeddedItemForm', () => {
         screen.queryByText(/name is required/i)
       ).not.toBeInTheDocument()
     )
+  })
+
+  it('shows the saved item when shown again after a save', async () => {
+    const editItem = jest
+      .fn()
+      .mockResolvedValue({ ok: true, res: venueFixtureAlpha })
+    const saved = {
+      ...venueFixtureAlpha,
+      name: 'Saved venue',
+      updatedAt: new Date('2030-01-01T00:00:00Z')
+    }
+    const editVenue = (
+      mode: 'visible' | 'hidden',
+      item = venueFixtureAlpha
+    ) => (
+      <ToastProvider>
+        <Activity mode={mode}>
+          <EditEmbeddedItemForm
+            item={item}
+            itemType={EmbeddedItemTypes.venues}
+            editItem={editItem}
+          />
+        </Activity>
+      </ToastProvider>
+    )
+    const { rerender } = render(editVenue('visible'))
+    fireEvent.change(screen.getByLabelText(/name/i), {
+      target: { value: 'Saved venue' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    await waitFor(() => expect(editItem).toHaveBeenCalled())
+
+    rerender(editVenue('hidden'))
+    rerender(editVenue('visible'))
+    expect(
+      await screen.findByText(/loading saved changes/i)
+    ).toBeInTheDocument()
+
+    rerender(editVenue('visible', saved))
+
+    expect(screen.getByLabelText(/name/i)).toHaveValue('Saved venue')
   })
 })

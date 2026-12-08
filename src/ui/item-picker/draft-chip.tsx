@@ -4,6 +4,7 @@ import type { Draft } from '@/ui/item-picker/item-picker-entry'
 import { ItemResultLabel } from '@/ui/item-result-label'
 import selectedResultStyles from '@/ui/selected-results/selected-results.module.scss'
 import { Spinner } from '@/ui/spinner/spinner'
+import { useObjectUrl } from '@/ui/use-object-url'
 
 type DraftChipProps<
   TEmbeddedItem extends EmbeddedItem,
@@ -39,6 +40,8 @@ export function DraftChip<
   removeLabel,
   setEditButtonRef
 }: DraftChipProps<TEmbeddedItem, TPage>) {
+  // an effect's, so it's fresh again after the page is shown
+  const previewUrl = useObjectUrl(entry.previewFile)
   const editButton = (
     <>
       {isBusy && <Spinner />}
@@ -68,11 +71,11 @@ export function DraftChip<
             editButton
           )
         ) : renderNewItemSummary ? (
-          renderNewItemSummary(
-            entry.summaryData ?? {},
-            entry.previewUrl,
-            { editButton, onRemove, removeLabel }
-          )
+          renderNewItemSummary(entry.summaryData ?? {}, previewUrl, {
+            editButton,
+            onRemove,
+            removeLabel
+          })
         ) : (
           <ItemResultLabel
             title={newLabel}

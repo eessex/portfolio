@@ -389,6 +389,16 @@ export function ItemPicker<
     isOrderFixed: !!sortBy,
     orderGroup: defaultOrder?.group,
     isBlankDraftDiscarded: isCreateFormAlwaysOpen,
+    // show what it's waiting on
+    onBusyDraftKept: (tempId) => {
+      const fieldset = getFieldset(tempId)
+      ;(
+        fieldset?.querySelector<HTMLElement>('progress') ??
+        fieldset?.querySelector<HTMLElement>(
+          'input:not([type="hidden"]), select, textarea'
+        )
+      )?.focus()
+    },
     validation: {
       validateEntryStrict,
       clearErrors,
@@ -737,6 +747,19 @@ export function ItemPicker<
     entry: Draft<TEmbeddedItem, TPage>,
     submitIndex: number
   ) {
+    // its chip would show a blank item the server then drops
+    if (
+      entry.kind === 'new' &&
+      !entry.isTouched &&
+      !hasEntryContent(entry.tempId)
+    ) {
+      getFieldset(entry.tempId)
+        ?.querySelector<HTMLElement>(
+          'input:not([type="hidden"]), select, textarea'
+        )
+        ?.focus()
+      return
+    }
     if (!saveDraft(entry, submitIndex)) return
     endFilePick()
     // Multi: reopen an empty editor for the next item after a new one,
@@ -838,7 +861,8 @@ export function ItemPicker<
       !focused ||
       focused === document.body ||
       !!getFieldset(source.tempId)?.contains(focused)
-    if (closeDraft(source) !== 'saved') return
+    // not `closeDraft`: it refuses a draft still uploading
+    if (!saveDraft(source, entryIndex(source))) return
     const tempId = addNew()
     if (isFocusMoved)
       pendingFocus.current = { kind: 'create', tempId }

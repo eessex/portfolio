@@ -8,10 +8,22 @@ import {
 import { MAX_UPLOAD_FILE_SIZE } from '@/lib/images/util'
 import { mockFile } from '@/test/helpers'
 import { FileInputImage } from '@/ui/form/file-input-image'
+import { setInputFiles } from '@/ui/form/input-files'
 import {
   ImageUploadError,
   uploadImageFile
 } from '@/ui/images/direct-upload'
+
+// jsdom has no DataTransfer to build a FileList from
+jest.mock('@/ui/form/input-files', () => ({
+  setInputFiles: jest.fn((input: HTMLInputElement, files: File[]) => {
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: files
+    })
+    return true
+  })
+}))
 
 const uploadImageFileMock = jest.mocked(uploadImageFile)
 
@@ -528,6 +540,167 @@ describe('FileInputImage', () => {
       })
 
       expect(uploadImageFileMock).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('several files', () => {
+    beforeEach(() => {
+      global.Image = LoadingImage as unknown as typeof Image
+      uploadImageFileMock.mockClear()
+    })
+
+    it('takes one file unless extra files have somewhere to go', () => {
+      const { rerender } = render(
+        <FileInputImage label='Upload new image' />
+      )
+      expect(
+        screen.getByLabelText(/upload new image/i)
+      ).not.toHaveAttribute('multiple')
+
+      rerender(
+        <FileInputImage
+          label='Upload new image'
+          onExtraFiles={jest.fn()}
+        />
+      )
+      expect(
+        screen.getByLabelText(/upload new image/i)
+      ).toHaveAttribute('multiple')
+    })
+
+    it('keeps the first picked file and passes the rest on', async () => {
+      const onExtraFiles = jest.fn()
+      const { container } = render(
+        <FileInputImage
+          label='Upload new image'
+          onExtraFiles={onExtraFiles}
+        />
+      )
+      const fileInput =
+        screen.getByLabelText<HTMLInputElement>(/upload new image/i)
+      const files = ['a.jpg', 'b.jpg', 'c.jpg'].map((name) =>
+        mockFile(name)
+      )
+
+      fireEvent.change(fileInput, { target: { files } })
+
+      expect(onExtraFiles).toHaveBeenCalledWith([files[1], files[2]])
+      expect(Array.from(fileInput.files ?? [])).toEqual([files[0]])
+      await waitFor(() =>
+        expect(uploadImageFileMock).toHaveBeenCalledTimes(1)
+      )
+      expect(
+        container.querySelector<HTMLInputElement>(
+          'input[name="uploadFilename"]'
+        )?.value
+      ).toBe('a.jpg')
+    })
+
+    it('reports extra files the browser can’t pass on', () => {
+      jest.mocked(setInputFiles).mockReturnValueOnce(false)
+      const onExtraFiles = jest.fn()
+      const onReject = jest.fn()
+      render(
+        <FileInputImage
+          label='Upload new image'
+          onExtraFiles={onExtraFiles}
+          onReject={onReject}
+        />
+      )
+
+      fireEvent.change(screen.getByLabelText(/upload new image/i), {
+        target: { files: [mockFile('a.jpg'), mockFile('b.jpg')] }
+      })
+
+      expect(onExtraFiles).not.toHaveBeenCalled()
+      expect(onReject.mock.calls).toEqual([
+        [expect.stringMatching(/"b.jpg" couldn.t be added/), 'check']
+      ])
+    })
+
+    it('takes an initial file as if picked, and uploads it', async () => {
+      const file = mockFile('b.jpg')
+      const { container } = render(
+        <FileInputImage label='Upload new image' initialFile={file} />
+      )
+
+      expect(
+        Array.from(
+          container.querySelector<HTMLInputElement>(
+            'input[type="file"]'
+          )?.files ?? []
+        )
+      ).toEqual([file])
+      await waitFor(() =>
+        expect(uploadImageFileMock).toHaveBeenCalledWith(
+          file,
+          expect.anything()
+        )
+      )
+      expect(
+        await screen.findByRole('button', { name: /replace image/i })
+      ).toBeInTheDocument()
+      expect(
+        container.querySelector<HTMLInputElement>(
+          'input[name="uploadFilename"]'
+        )?.value
+      ).toBe('b.jpg')
+    })
+
+    it('reports a refused file, checked at once or once loaded', async () => {
+      const onReject = jest.fn()
+      const { rerender } = render(
+        <FileInputImage
+          label='Upload new image'
+          initialFile={mockFile('notes.pdf', 1024, 'application/pdf')}
+          onReject={onReject}
+        />
+      )
+      expect(onReject).toHaveBeenCalledWith(
+        expect.stringMatching(/"notes.pdf" isn.t a supported image/),
+        'check'
+      )
+      // the caller shows it
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+      global.Image = SmallImage as unknown as typeof Image
+      rerender(
+        <FileInputImage
+          key='small'
+          label='Upload new image'
+          initialFile={mockFile('tiny.jpg')}
+          onReject={onReject}
+        />
+      )
+      await waitFor(() =>
+        expect(onReject).toHaveBeenLastCalledWith(
+          expect.stringMatching(/tiny.jpg/),
+          'check'
+        )
+      )
+    })
+
+    it('reports a failed upload as its own stage', async () => {
+      const errorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {})
+      uploadImageFileMock.mockRejectedValueOnce(new Error('offline'))
+      const onReject = jest.fn()
+      render(
+        <FileInputImage
+          label='Upload new image'
+          initialFile={mockFile('cat.jpg')}
+          onReject={onReject}
+        />
+      )
+
+      await waitFor(() =>
+        expect(onReject).toHaveBeenCalledWith(
+          expect.stringMatching(/"cat.jpg" couldn.t be uploaded/),
+          'upload'
+        )
+      )
+      errorSpy.mockRestore()
     })
   })
 

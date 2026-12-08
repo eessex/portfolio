@@ -19,9 +19,11 @@ import {
   tooManyPixelsMessage,
   tooSmallMessage
 } from '@/lib/images/util'
+import { FieldErrorList } from '@/ui/form/field-error-list'
 import styles from '@/ui/form/form.module.scss'
 import type { InputProps } from '@/ui/form/input'
 import { Input } from '@/ui/form/input'
+import { setInputFiles } from '@/ui/form/input-files'
 import {
   ImageUploadError,
   uploadImageFile
@@ -34,6 +36,9 @@ import { useNamePrefix } from '@/ui/item-picker/name-prefix'
  */
 export const UPLOADING_ATTRIBUTE = 'data-uploading'
 
+/** Refused by the checks on picking it, or later by its upload. */
+export type FileRejectStage = 'check' | 'upload'
+
 export function FileInputImage({
   ariaControls,
   isExpanded,
@@ -43,6 +48,7 @@ export function FileInputImage({
   defaultValue,
   validationText,
   value,
+  errors,
   attributes,
   isLabelHidden,
   onChange,
@@ -50,7 +56,10 @@ export function FileInputImage({
   image,
   isReplaceable = true,
   isSvgAllowed = false,
-  onBusyChange
+  onBusyChange,
+  initialFile,
+  onExtraFiles,
+  onReject
 }: Omit<InputProps<HTMLInputElement>, 'children' | 'onChange'> & {
   ariaControls?: string
   isExpanded?: boolean
@@ -69,6 +78,12 @@ export function FileInputImage({
   ) => void
   /** True from picking a file until its upload id is in */
   onBusyChange?: (isBusy: boolean) => void
+  /** Taken on mount as if picked here (one of a multi-file pick) */
+  initialFile?: File
+  /** Allows several files: all but the first are passed on */
+  onExtraFiles?: (files: File[]) => void
+  /** A file was refused: the caller shows `message`, not this input */
+  onReject?: (message: string, stage: FileRejectStage) => void
 }) {
   const acceptedTypes = acceptedImageTypes(isSvgAllowed)
   const [file, setFile] = useState<File | null>(null)
@@ -157,11 +172,19 @@ export function FileInputImage({
     )
   })
 
+  const reportRejection = useEffectEvent(
+    (message: string, stage: FileRejectStage) =>
+      onReject?.(message, stage)
+  )
+
   useEffect(() => {
     if (!file || !previewUrl) {
       return
     }
-    function rejectFile(message: string) {
+    function rejectFile(
+      message: string,
+      stage: FileRejectStage = 'check'
+    ) {
       cancelUpload()
       setPreviewUrl(null)
       setFile(null)
@@ -170,6 +193,7 @@ export function FileInputImage({
       setLoadError(message)
       onChange?.('', undefined, true)
       clearFileInput()
+      reportRejection(message, stage)
     }
     const img = new Image()
     img.src = previewUrl
@@ -191,7 +215,7 @@ export function FileInputImage({
       const ratio = width && height ? width / height : 1
       setAspectRatio(ratio)
       onChange?.(file.name, ratio, true)
-      startUpload(file, rejectFile)
+      startUpload(file, (message) => rejectFile(message, 'upload'))
     }
     img.onerror = () => {
       rejectFile(
@@ -213,7 +237,26 @@ export function FileInputImage({
   }, [previewUrl])
 
   function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const selectedFile = e.target.files?.[0] ?? null
+    const [selectedFile = null, ...extraFiles] = Array.from(
+      e.target.files ?? []
+    )
+    if (extraFiles.length > 0 && onExtraFiles && selectedFile) {
+      if (setInputFiles(e.target, [selectedFile])) {
+        onExtraFiles(extraFiles)
+      } else {
+        // no `DataTransfer`, so no other input can take them
+        extraFiles.forEach(({ name }) =>
+          onReject?.(
+            `"${name}" couldn't be added. Choose one file at a time.`,
+            'check'
+          )
+        )
+      }
+    }
+    selectFile(selectedFile)
+  }
+
+  function selectFile(selectedFile: File | null) {
     setLoadError(null)
     cancelUpload()
     if (!selectedFile) {
@@ -235,14 +278,27 @@ export function FileInputImage({
       setFile(null)
       setLoadError(fileError)
       onChange?.('', undefined, true)
-      // clear the input so re-selecting the same file re-fires change
-      e.target.value = ''
+      // so re-selecting the same file re-fires change
+      clearFileInput()
+      onReject?.(fileError, 'check')
       return
     }
     const url = URL.createObjectURL(selectedFile)
     setPreviewUrl(url)
     setFile(selectedFile)
   }
+
+  // once, so a strict-mode effect re-run doesn't pick it twice
+  const isInitialFileTaken = useRef(false)
+  const takeInitialFile = useEffectEvent(() => {
+    if (!initialFile || isInitialFileTaken.current) return
+    isInitialFileTaken.current = true
+    // validation and the picker's chip read the input, not this state
+    if (inputRef.current)
+      setInputFiles(inputRef.current, [initialFile])
+    selectFile(initialFile)
+  })
+  useEffect(() => takeInitialFile(), [])
 
   function onRemovePreviewImage() {
     cancelUpload()
@@ -262,6 +318,9 @@ export function FileInputImage({
     // server will prefer the new input file and require it once the url is removed
     setImageUrl(undefined)
   }
+
+  const ownErrors = loadError && !onReject ? [loadError] : []
+  const shownErrors = [...(errors ?? []), ...ownErrors]
 
   if (!isReplaceable && imageUrl) {
     return (
@@ -348,6 +407,8 @@ export function FileInputImage({
               <XMarkIcon />
             </button>
           </figure>
+          {/* the input, and its errors, hide behind the preview */}
+          <FieldErrorList errors={shownErrors} />
         </>
       )}
       <Input
@@ -357,6 +418,7 @@ export function FileInputImage({
           name: attributes?.name || 'file',
           type: 'file',
           accept: acceptedTypes.join(','),
+          multiple: !!onExtraFiles,
           hidden: !!(previewUrl || imageUrl),
           // Required only until an image is chosen unless the caller overrides
           required:
@@ -365,7 +427,7 @@ export function FileInputImage({
         className={className}
         description={description}
         defaultValue={defaultValue}
-        errors={loadError ? [loadError] : undefined}
+        errors={shownErrors}
         validationText={validationText}
         value={value}
         isLabelHidden={isLabelHidden}

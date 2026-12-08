@@ -32,6 +32,8 @@ import type { SearchParams } from '@/ui/api-url'
 import { CreateItemButton } from '@/ui/buttons/create-item-button'
 import { Combobox } from '@/ui/combobox/combobox'
 import { SortableList } from '@/ui/drag-and-drop/sortable-list'
+import { FieldErrorList } from '@/ui/form/field-error-list'
+import type { FileRejectStage } from '@/ui/form/file-input-image'
 import { InputLabel } from '@/ui/form/input-label'
 import { DraftChip } from '@/ui/item-picker/draft-chip'
 import {
@@ -79,6 +81,14 @@ export type RenderEditItemFormArgs<
    * one with the URL just typed), so it isn't created twice.
    */
   onExistingMatch?: (item: TEmbeddedItem | TPage) => void
+  /** New drafts only: a file for the form's file input. */
+  file?: File
+  /** Uncapped multi pickers: adds a draft per extra file. */
+  onAddFiles?: (files: File[]) => void
+  /** With `onAddFiles`: the picker shows `message`, not the form. */
+  onFileReject?: (message: string, stage: FileRejectStage) => void
+  /** Refused files' messages, for the open new draft to show. */
+  fileErrors?: string[]
 }
 
 /** Actions passed to a picker's `renderNewItemSummary` callback. */
@@ -299,6 +309,8 @@ export function ItemPicker<
   const isSearchHidden =
     !!props.isMulti && !!renderEditItemForm && !!props.isSearchHidden
   const maxItems = props.isMulti ? props.maxItems : undefined
+  // a file input may take several files, each its own entry
+  const isMultiFile = !!isMulti && maxItems === undefined
   const isCreateFormAlwaysOpen =
     isSearchHidden &&
     !!props.isMulti &&
@@ -332,6 +344,7 @@ export function ItemPicker<
     validateEntryStrict,
     readEntryValues,
     hasEntryContent,
+    hasFileDetails,
     setFieldsetRef,
     getFieldset
   } = useEntryValidation({ schema, fieldPrefix: entryFieldPrefix })
@@ -345,6 +358,7 @@ export function ItemPicker<
     isDraftOpen,
     addExisting,
     addNew,
+    addFileDrafts,
     editExisting,
     removeEntry,
     replaceDraftWithExisting,
@@ -393,6 +407,12 @@ export function ItemPicker<
   const rootRef = useRef<HTMLDivElement>(null)
   // A create-from-query draft to save once its fieldset has mounted.
   const autoSaveId = useRef<string | null>(null)
+  // Drafts from a multi-file pick, likewise saved once mounted.
+  const fileDraftIds = useRef(new Set<string>())
+  // Refused files' messages, until the next pick or editor.
+  const [fileErrors, setFileErrors] = useState<string[]>([])
+  // The entry a multi-file pick went into, until edited or closed.
+  const pickSourceId = useRef<string | null>(null)
   // The chip `autoCreateQuery` made (and the text it was made from),
   // while it may still follow; `isAutoCreateDismissed` once it's gone.
   const autoCreated = useRef<{
@@ -428,6 +448,9 @@ export function ItemPicker<
     const isPrevNonEmpty = prevEntryCount.current > 0
     prevEntryCount.current = entries.length
     const target = pendingFocus.current
+    // set by a child's effect in this commit: mounts in the next
+    if (target?.kind === 'create' && !getFieldset(target.tempId))
+      return
     pendingFocus.current = null
 
     if (target?.kind === 'none') return
@@ -551,6 +574,29 @@ export function ItemPicker<
     }
   }, [entries, entryIndex, getFieldset, saveDraft])
 
+  // collapse each to its chip; its upload carries on hidden
+  useEffect(() => {
+    for (const tempId of fileDraftIds.current) {
+      const entry = entries.find(
+        (
+          s
+        ): s is Extract<
+          Draft<TEmbeddedItem, TPage>,
+          { kind: 'new' }
+        > => s.kind === 'new' && s.tempId === tempId
+      )
+      if (!entry) continue
+      fileDraftIds.current.delete(tempId)
+      if (saveDraft(entry, entryIndex(entry))) continue
+      // never shown, so it can't stay open
+      removeEntry(entry)
+      setFileErrors((current) => [
+        ...current,
+        `"${entry.file?.name}" couldn't be added. Choose it again.`
+      ])
+    }
+  }, [entries, entryIndex, saveDraft, removeEntry])
+
   // `autoCreateQuery`: create the chip while empty, then follow the text
   const isAutoCreateUsed =
     !isMulti && !!isCreatedFromQuery && isSearchFirst
@@ -657,6 +703,7 @@ export function ItemPicker<
     if (!openDraft) return true
     const closed = closeDraft(openDraft)
     if (!closed) return false
+    endFilePick()
     pendingFocus.current =
       closed === 'saved'
         ? { kind: 'edit', id: entryId(openDraft) }
@@ -672,7 +719,8 @@ export function ItemPicker<
       <DraftChip
         entry={entry}
         dragHandle={dragHandle}
-        onEdit={() => editDraft(entry)}
+        isBusy={busyEntries[entry.tempId]}
+        onEdit={() => reopenDraft(entry)}
         onRemove={() => removeEntry(entry)}
         renderExistingResult={renderExistingResult}
         renderNewItemSummary={renderNewItemSummary}
@@ -690,6 +738,7 @@ export function ItemPicker<
     submitIndex: number
   ) {
     if (!saveDraft(entry, submitIndex)) return
+    endFilePick()
     // Multi: reopen an empty editor for the next item after a new one,
     // or after an edit in create mode. Otherwise (and always when
     // create-only) the saved entry collapses to its chip.
@@ -711,6 +760,7 @@ export function ItemPicker<
     >
   ) {
     revertEditingEntry(entry)
+    endFilePick()
     if (!isMulti || isSearchHidden) {
       // The reverted row replaces the editor; focus its Edit button.
       pendingFocus.current = { kind: 'edit', id: entry.item.id }
@@ -731,8 +781,96 @@ export function ItemPicker<
     pendingFocus.current = { kind: 'edit', id: item.id }
   }
 
+  /** The user moved to another editor: the last pick is done with. */
+  function endFilePick() {
+    setFileErrors([])
+    pickSourceId.current = null
+  }
+
+  function reopenDraft(entry: Draft<TEmbeddedItem, TPage>): boolean {
+    if (!editDraft(entry)) return false
+    endFilePick()
+    return true
+  }
+
+  function handleAddFiles(
+    source: Draft<TEmbeddedItem, TPage>,
+    files: File[]
+  ) {
+    pickSourceId.current = source.tempId
+    addFileDrafts(files, source).forEach((tempId) =>
+      fileDraftIds.current.add(tempId)
+    )
+  }
+
+  function handleFileReject(
+    entry: Draft<TEmbeddedItem, TPage>,
+    message: string,
+    stage: FileRejectStage
+  ) {
+    // an open editor stays, to pick another file
+    const isCollapsed =
+      fileDraftIds.current.delete(entry.tempId) || entry.isSaved
+    const isKept = isCollapsed && hasFileDetails(entry.tempId)
+    setFileErrors((current) => [
+      ...current,
+      isKept
+        ? `${message} Edit its entry to keep the details you entered.`
+        : message
+    ])
+    if (!isCollapsed || entry.kind !== 'new') return
+    if (!isKept) removeEntry(entry)
+    // a late upload failure leaves the open image alone
+    if (stage === 'check') collapsePickSource()
+  }
+
+  /** Leaves a blank file input for a pick's errors to sit under. */
+  function collapsePickSource() {
+    const source = openDraft
+    if (!source || source.tempId !== pickSourceId.current) return
+    // its own file was refused: it's already blank
+    if (!hasEntryContent(source.tempId)) return
+    // once, though several refusals can land in one commit
+    pickSourceId.current = null
+    // <body>: the picked input hides behind its preview
+    const focused = document.activeElement
+    const isFocusMoved =
+      !focused ||
+      focused === document.body ||
+      !!getFieldset(source.tempId)?.contains(focused)
+    if (closeDraft(source) !== 'saved') return
+    const tempId = addNew()
+    if (isFocusMoved)
+      pendingFocus.current = { kind: 'create', tempId }
+  }
+
+  /** A chip left without its file would block submit unseen. */
+  function reopenInvalidDraft(event: React.InvalidEvent) {
+    const target = event.target
+    if (
+      !(target instanceof HTMLInputElement) ||
+      target.type !== 'file'
+    )
+      return
+    const entry = stableDrafts.find(
+      (draft) =>
+        draft.isSaved && getFieldset(draft.tempId)?.contains(target)
+    )
+    if (!entry) return
+    // the browser focuses the form's first invalid field
+    const firstInvalid = (
+      target.form ?? rootRef.current
+    )?.querySelector(
+      'input:invalid, select:invalid, textarea:invalid'
+    )
+    if (firstInvalid !== target || !reopenDraft(entry)) return
+    setFileErrors([target.validationMessage || 'Choose a file.'])
+    pendingFocus.current = { kind: 'create', tempId: entry.tempId }
+  }
+
   function handleAddNew() {
     if (!closeOpenDrafts()) return
+    endFilePick()
     pendingFocus.current = { kind: 'create', tempId: addNew() }
   }
 
@@ -777,6 +915,22 @@ export function ItemPicker<
         onReadyChange={isMulti ? undefined : setIsMainFieldReady}
         onBusyChange={(isBusy) => setBusyEntry(entry.tempId, isBusy)}
         onExistingMatch={(item) => handleExistingMatch(entry, item)}
+        onAddFiles={
+          isMultiFile
+            ? (files) => handleAddFiles(entry, files)
+            : undefined
+        }
+        onFileReject={
+          isMultiFile
+            ? (message, stage) =>
+                handleFileReject(entry, message, stage)
+            : undefined
+        }
+        fileErrors={
+          entry === openDraft && entry.kind === 'new'
+            ? fileErrors
+            : undefined
+        }
         setFieldsetRef={(el) => setFieldsetRef(entry.tempId, el)}
         renderEditItemForm={renderEditItemForm}
       />
@@ -785,7 +939,9 @@ export function ItemPicker<
 
   function handleEditExisting(id: string) {
     const tempId = editExisting(id)
-    if (tempId) pendingFocus.current = { kind: 'create', tempId }
+    if (!tempId) return
+    endFilePick()
+    pendingFocus.current = { kind: 'create', tempId }
   }
 
   function renderExistingEntry(
@@ -877,6 +1033,18 @@ export function ItemPicker<
   const isComboboxShown =
     isMulti || entries.length === 0 || isDraftOpen
 
+  // capture: runs before the input's own handler reports refusals
+  function handleChangeCapture(event: React.ChangeEvent) {
+    // an editor being typed in mustn't collapse
+    pickSourceId.current = null
+    if (
+      event.target instanceof HTMLInputElement &&
+      event.target.type === 'file'
+    ) {
+      setFileErrors([])
+    }
+  }
+
   return (
     <div
       className={clsx(
@@ -885,6 +1053,8 @@ export function ItemPicker<
         isSearchHidden && itemPickerStyles['item-picker-create-only']
       )}
       ref={rootRef}
+      onChangeCapture={isMultiFile ? handleChangeCapture : undefined}
+      onInvalidCapture={isMultiFile ? reopenInvalidDraft : undefined}
     >
       {isMulti && (
         <input
@@ -977,6 +1147,7 @@ export function ItemPicker<
                 ? (q) => {
                     // Collapse open drafts before adding another.
                     if (!closeOpenDrafts()) return
+                    endFilePick()
                     setMultiMode('create')
                     const tempId = addNew(q || undefined)
                     if (isCreatedFromQuery && q) {
@@ -993,6 +1164,11 @@ export function ItemPicker<
             onSelect={addExisting}
           />
         )
+      )}
+
+      {/* else under the new draft's file input */}
+      {openDraft?.kind !== 'new' && (
+        <FieldErrorList errors={fileErrors} />
       )}
 
       {/*

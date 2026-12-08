@@ -3,6 +3,7 @@ import type { ItemPickerProps } from '@/ui/item-picker/item-picker'
 import type { Draft } from '@/ui/item-picker/item-picker-entry'
 import { ItemResultLabel } from '@/ui/item-result-label'
 import selectedResultStyles from '@/ui/selected-results/selected-results.module.scss'
+import { Spinner } from '@/ui/spinner/spinner'
 
 type DraftChipProps<
   TEmbeddedItem extends EmbeddedItem,
@@ -13,6 +14,8 @@ type DraftChipProps<
 > & {
   entry: Draft<TEmbeddedItem, TPage>
   dragHandle?: React.ReactNode
+  /** Its form's async work is still running. */
+  isBusy?: boolean
   onEdit: () => void
   onRemove: () => void
   newLabel: string
@@ -27,6 +30,7 @@ export function DraftChip<
 >({
   entry,
   dragHandle,
+  isBusy,
   onEdit,
   onRemove,
   renderExistingResult,
@@ -36,14 +40,17 @@ export function DraftChip<
   setEditButtonRef
 }: DraftChipProps<TEmbeddedItem, TPage>) {
   const editButton = (
-    <button
-      type='button'
-      className='button-sm'
-      ref={setEditButtonRef}
-      onClick={onEdit}
-    >
-      Edit
-    </button>
+    <>
+      {isBusy && <Spinner />}
+      <button
+        type='button'
+        className='button-sm'
+        ref={setEditButtonRef}
+        onClick={onEdit}
+      >
+        Edit
+      </button>
+    </>
   )
   return (
     <div className={selectedResultStyles['selected-result']}>

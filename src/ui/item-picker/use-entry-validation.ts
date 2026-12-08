@@ -193,6 +193,18 @@ export function useEntryValidation({
     })
   }
 
+  /** Content besides the file; image selects start blank, so count. */
+  function hasFileDetails(tempId: string): boolean {
+    return Array.from(
+      fieldsets.current
+        .get(tempId)
+        ?.querySelectorAll<
+          HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+        >('input:not([type="hidden"], [type="file"], [type="checkbox"], [type="radio"]), select, textarea') ??
+        []
+    ).some((el) => !!el.value.trim())
+  }
+
   /**
    * An entry's current fieldset values (collected + normalized, the
    * same way validation reads them) and picked file, for its saved chip
@@ -216,6 +228,7 @@ export function useEntryValidation({
     validateEntryStrict,
     readEntryValues,
     hasEntryContent,
+    hasFileDetails,
     setFieldsetRef,
     getFieldset
   }

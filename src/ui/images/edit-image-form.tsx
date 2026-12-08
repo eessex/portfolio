@@ -16,7 +16,10 @@ import {
   DisclosureDetails,
   useDisclosureDetails
 } from '@/ui/form/disclosure-details'
-import { FileInputImage } from '@/ui/form/file-input-image'
+import {
+  FileInputImage,
+  type FileRejectStage
+} from '@/ui/form/file-input-image'
 import styles from '@/ui/form/form.module.scss'
 import { Input } from '@/ui/form/input'
 import { Select } from '@/ui/form/select'
@@ -39,6 +42,13 @@ interface EditImageProps {
   onReadyChange?: (isReady: boolean) => void
   /** True while a picked file uploads; a picker holds Save until it's done */
   onBusyChange?: (isBusy: boolean) => void
+  /** A file picked into another entry's input (see `FileInputImage`) */
+  initialFile?: File
+  /** Allows picking several files; see `FileInputImage` */
+  onExtraFiles?: (files: File[]) => void
+  onFileReject?: (message: string, stage: FileRejectStage) => void
+  /** Shown under the file input (see `FileInputImage`'s `errors`) */
+  fileErrors?: string[]
 }
 
 export const EditImage = ({
@@ -47,7 +57,11 @@ export const EditImage = ({
   isRequired = true,
   isSvgAllowed,
   onReadyChange,
-  onBusyChange
+  onBusyChange,
+  initialFile,
+  onExtraFiles,
+  onFileReject,
+  fileErrors
 }: EditImageProps) => {
   const [type, setType] = useState<string | undefined>(
     image?.type || undefined
@@ -97,9 +111,15 @@ export const EditImage = ({
         image={formImage}
         isReplaceable={!id}
         isSvgAllowed={isSvgAllowed}
-        label='Upload new image'
+        label={
+          onExtraFiles ? 'Upload new images' : 'Upload new image'
+        }
         onChange={onFileChange}
         onBusyChange={onBusyChange}
+        initialFile={initialFile}
+        onExtraFiles={onExtraFiles}
+        onReject={onFileReject}
+        errors={fileErrors}
         isLabelHidden={!isExpanded}
       />
       <DisclosureDetails {...disclosure} legend='Image details'>

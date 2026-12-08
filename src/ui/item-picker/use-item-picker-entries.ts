@@ -285,6 +285,24 @@ export function useItemPickerEntries<
     return ids.tempId
   }
 
+  /** Adds a draft per file after `source`, returning their tempIds. */
+  function addFileDrafts(files: File[], source: Entry) {
+    const drafts = files.map((file) => ({
+      kind: 'new' as const,
+      file,
+      ...mintTempId()
+    }))
+    setEntries((current) => {
+      const index = current.findIndex(
+        (s) => entryId(s) === entryId(source)
+      )
+      const next = [...current]
+      next.splice(index + 1, 0, ...drafts)
+      return next
+    })
+    return drafts.map((draft) => draft.tempId)
+  }
+
   /**
    * Opens an already-attached item for inline editing: swaps its
    * read-only `existing` entry for an `editing` entry (same item, fresh
@@ -469,6 +487,7 @@ export function useItemPickerEntries<
     isDraftOpen,
     addExisting,
     addNew,
+    addFileDrafts,
     editExisting,
     removeEntry,
     replaceDraftWithExisting,

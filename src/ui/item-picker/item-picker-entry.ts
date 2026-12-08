@@ -28,7 +28,8 @@ interface DraftFields {
 
 export type ItemPickerEntry<TEmbeddedItem, TPage> =
   | { kind: 'existing'; item: TEmbeddedItem | TPage }
-  | ({ kind: 'new'; query?: string } & DraftFields)
+  /** `query` seeds a text field, `file` a file input. */
+  | ({ kind: 'new'; query?: string; file?: File } & DraftFields)
   /**
    * An existing item opened for inline editing — reuses the `new`
    * entry's fieldset/collapse lifecycle, but carries the source `item`

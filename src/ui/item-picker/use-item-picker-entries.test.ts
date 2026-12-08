@@ -169,6 +169,31 @@ describe('useItemPickerEntries', () => {
     })
   })
 
+  describe('addFileDrafts', () => {
+    it('adds a draft per file, in order, right after the source entry', () => {
+      const { result } = setup({
+        isMulti: true,
+        isCreateFirst: true,
+        existingItems: [venueFixtureAlpha]
+      })
+      const source = result.current.entries[0]
+      const files = [new File([], 'b.jpg'), new File([], 'c.jpg')]
+
+      let tempIds: string[] = []
+      act(() => {
+        tempIds = result.current.addFileDrafts(files, source)
+      })
+
+      expect(tempIds).toEqual(['new-1', 'new-2'])
+      expect(result.current.entries).toEqual([
+        source,
+        { kind: 'new', file: files[0], tempId: 'new-1', seq: 1 },
+        { kind: 'new', file: files[1], tempId: 'new-2', seq: 2 },
+        { kind: 'existing', item: venueFixtureAlpha }
+      ])
+    })
+  })
+
   describe('editExisting', () => {
     it('swaps the existing chip for an editing draft carrying the same item', () => {
       const { result } = setup({

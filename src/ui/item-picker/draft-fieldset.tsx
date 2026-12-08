@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { createContext, useContext } from 'react'
 
 import type { EmbeddedItem, PageItemClient } from '@/lib/types'
+import type { FileRejectStage } from '@/ui/form/file-input-image'
 import type { ItemPickerProps } from '@/ui/item-picker/item-picker'
 import itemPickerStyles from '@/ui/item-picker/item-picker.module.scss'
 import type { Draft } from '@/ui/item-picker/item-picker-entry'
@@ -49,6 +50,9 @@ type DraftFieldsetProps<
   onBusyChange: (isBusy: boolean) => void
   /** Offered to a `new` draft's form only. */
   onExistingMatch?: (item: TEmbeddedItem | TPage) => void
+  onAddFiles?: (files: File[]) => void
+  onFileReject?: (message: string, stage: FileRejectStage) => void
+  fileErrors?: string[]
   setFieldsetRef: (el: HTMLFieldSetElement | null) => void
 }
 
@@ -82,12 +86,18 @@ export function DraftFieldset<
   onReadyChange,
   onBusyChange,
   onExistingMatch,
+  onAddFiles,
+  onFileReject,
+  fileErrors,
   setFieldsetRef,
   renderEditItemForm
 }: DraftFieldsetProps<TEmbeddedItem, TPage>) {
+  // a file draft opens as a chip, once its save has run
+  const isPendingFileDraft =
+    entry.kind === 'new' && !!entry.file && !entry.summaryData
   return (
     <fieldset
-      hidden={entry.isSaved}
+      hidden={entry.isSaved || isPendingFileDraft}
       className={itemPickerStyles['new-item-fieldset']}
       ref={setFieldsetRef}
       onChange={entry.isTouched ? undefined : onTouched}
@@ -130,7 +140,11 @@ export function DraftFieldset<
               entry.kind === 'editing' ? entry.item : undefined,
             onBusyChange,
             onExistingMatch:
-              entry.kind === 'new' ? onExistingMatch : undefined
+              entry.kind === 'new' ? onExistingMatch : undefined,
+            file: entry.kind === 'new' ? entry.file : undefined,
+            onAddFiles,
+            onFileReject,
+            fileErrors
           })}
         </NamePrefixProvider>
       </MarkEntryTouchedContext.Provider>

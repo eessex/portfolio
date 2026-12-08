@@ -37,11 +37,19 @@ export function ImagesPicker({
         errors,
         isRequired,
         existingItem,
-        onBusyChange
+        onBusyChange,
+        file,
+        onAddFiles,
+        onFileReject,
+        fileErrors
       }) => (
         <EditImage
           image={existingItem}
           onBusyChange={onBusyChange}
+          initialFile={file}
+          onExtraFiles={onAddFiles}
+          onFileReject={onFileReject}
+          fileErrors={fileErrors}
           errors={errors}
           isRequired={isRequired}
         />

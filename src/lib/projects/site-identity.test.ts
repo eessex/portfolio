@@ -4,6 +4,7 @@ import { sql } from '@/lib/db'
 import {
   activeHousePublisherId,
   fetchActiveHousePublisher,
+  knownSiteKind,
   siteIdentity
 } from '@/lib/projects/site-identity'
 import { publisherFixtureAlpha } from '@/lib/publishers/fixtures'
@@ -22,12 +23,14 @@ describe('siteIdentity', () => {
       {
         type: 'recordLabel',
         publisher_id: PUBLISHER_ID,
+        is_default_project_created: true,
         built_in_publisher_id: BUILT_IN_ID
       }
     ] as never)
 
     await expect(siteIdentity()).resolves.toEqual({
       kind: 'label',
+      isDefaultProjectCreated: true,
       housePublisherId: PUBLISHER_ID
     })
     expect(cacheTag).toHaveBeenCalledWith('projects')
@@ -44,6 +47,7 @@ describe('siteIdentity', () => {
 
     await expect(siteIdentity()).resolves.toEqual({
       kind: 'label',
+      isDefaultProjectCreated: false,
       housePublisherId: BUILT_IN_ID
     })
   })
@@ -59,6 +63,7 @@ describe('siteIdentity', () => {
 
     await expect(siteIdentity()).resolves.toEqual({
       kind: 'music',
+      isDefaultProjectCreated: false,
       housePublisherId: BUILT_IN_ID
     })
   })
@@ -75,6 +80,7 @@ describe('siteIdentity', () => {
 
     await expect(siteIdentity()).resolves.toEqual({
       kind: 'music',
+      isDefaultProjectCreated: false,
       housePublisherId: BUILT_IN_ID
     })
   })
@@ -85,9 +91,25 @@ describe('siteIdentity', () => {
       .mockImplementation(() => {})
     mockSql.mockRejectedValueOnce(new Error('DB error'))
 
-    await expect(siteIdentity()).resolves.toEqual({ kind: 'music' })
+    await expect(siteIdentity()).resolves.toEqual({
+      kind: 'music',
+      isFallback: true
+    })
     expect(consoleError).toHaveBeenCalled()
     consoleError.mockRestore()
+  })
+
+  it('has no known kind on a read error, for redirects', async () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {})
+    mockSql.mockRejectedValueOnce(new Error('DB error'))
+
+    await expect(knownSiteKind()).resolves.toBeUndefined()
+    consoleError.mockRestore()
+
+    mockSql.mockResolvedValueOnce(identityRow('recordLabel'))
+    await expect(knownSiteKind()).resolves.toBe('label')
   })
 })
 

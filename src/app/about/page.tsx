@@ -96,9 +96,8 @@ function AboutHeader({ isPublished }: { isPublished: boolean }) {
  * that aren't roster artists (they're at `/artists`).
  */
 async function AboutProjects() {
-  const excludedTypes = aboutExcludedProjectTypes(
-    (await siteIdentity()).kind
-  )
+  const { kind } = await siteIdentity()
+  const excludedTypes = aboutExcludedProjectTypes(kind)
   const {
     res: { allProjects }
   } = await fetchCachedProjectsFirstPage(false, {
@@ -110,6 +109,7 @@ async function AboutProjects() {
     <ProjectsCarousel
       initialProjects={allProjects}
       excludedTypes={excludedTypes}
+      siteKind={kind}
     />
   )
 }

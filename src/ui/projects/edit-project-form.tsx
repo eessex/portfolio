@@ -13,7 +13,12 @@ import {
   projectTypes,
   projectTypeSchema
 } from '@/lib/projects/schemas'
-import type { ProjectClient } from '@/lib/projects/types'
+import {
+  isProjectDateShown,
+  type SiteKind,
+  siteKindForType
+} from '@/lib/projects/site-profile'
+import type { Project, ProjectClient } from '@/lib/projects/types'
 import { ABOUT_PATH, PagePaths } from '@/lib/schemas'
 import {
   MAX_STRING_LENGTH_LONG,
@@ -38,17 +43,23 @@ import {
 import { ContactInfoFields } from '@/ui/projects/contact-info-fields'
 import formStyles from '@/ui/projects/edit-project-form.module.scss'
 import { PublisherPicker } from '@/ui/publishers/publisher-picker'
+import { itemUrl } from '@/ui/routes'
 
 const DATES_DESCRIPTION =
   'Project dates are used for sorting and to distinguish active and inactive projects.'
 
+const DELETE_DESCRIPTION =
+  'Its releases and events will move to your About page’s project. To only hide this project, unpublish it instead.'
+
 function ProjectFormFields({
   project,
-  isDefaultProject
+  isDefaultProject,
+  siteKind
 }: {
   project?: ProjectClient
   /** Notes that the default project's dates aren't shown on `/about`. */
   isDefaultProject?: boolean
+  siteKind: SiteKind
 }) {
   const errors = useFormErrors()
   const [type, setType] = useState<ProjectType | undefined>(
@@ -56,6 +67,11 @@ function ProjectFormFields({
   )
   // the default label's publisher starts on its title
   const [title, setTitle] = useState(project?.title ?? '')
+  // the default project's own type decides the site's kind
+  const isDateShown = isProjectDateShown(
+    type,
+    isDefaultProject ? siteKindForType(type) : siteKind
+  )
   const datesDescriptionId = useId()
   const datesDescription = isDefaultProject
     ? `${DATES_DESCRIPTION} These dates are not displayed to visitors.`
@@ -99,9 +115,12 @@ function ProjectFormFields({
           <FieldErrorList errors={errors?.publisherId} />
         </div>
       )}
+      {/* stays mounted so typed dates survive a type change */}
       <fieldset
         aria-describedby={datesDescriptionId}
         className={formStyles['dates']}
+        disabled={!isDateShown}
+        hidden={!isDateShown}
       >
         <InputLabel
           as='legend'
@@ -159,9 +178,13 @@ function ProjectFormFields({
 export function EditProjectForm({
   project,
   isDefaultProject = false,
-  nextHref
+  isHandedOffOnDelete = false,
+  nextHref,
+  siteKind = 'music'
 }: {
   project?: ProjectClient
+  /** A default project exists to take a deleted project's items. */
+  isHandedOffOnDelete?: boolean
   /**
    * The default project, edited from `/about/edit`: saves through
    * `editDefaultProject` (which creates it when `project` is absent),
@@ -173,6 +196,8 @@ export function EditProjectForm({
    * setup's next step).
    */
   nextHref?: string
+  /** A label's roster artists have no dates, and save to `/artists`. */
+  siteKind?: SiteKind
 }) {
   const save = isDefaultProject ? editDefaultProject : editProject
   const isDeletable =
@@ -183,9 +208,12 @@ export function EditProjectForm({
       version={project?.updatedAt ?? project?.createdAt}
       path={PagePaths.projects}
       action={(formData) => save(formData, project?.id)}
-      savedHref={savedHref(isDefaultProject, nextHref)}
+      savedHref={savedHref(isDefaultProject, siteKind, nextHref)}
       createdInPlaceHref={
         isDefaultProject ? `/${ABOUT_PATH}` : undefined
+      }
+      deleteDescription={
+        isHandedOffOnDelete ? DELETE_DESCRIPTION : undefined
       }
       deleteItem={
         isDeletable ? () => deleteProject(project) : undefined
@@ -194,12 +222,18 @@ export function EditProjectForm({
       <ProjectFormFields
         project={project}
         isDefaultProject={isDefaultProject}
+        siteKind={siteKind}
       />
     </ItemEditForm>
   )
 }
 
-function savedHref(isDefaultProject: boolean, nextHref?: string) {
+function savedHref(
+  isDefaultProject: boolean,
+  siteKind: SiteKind,
+  nextHref?: string
+) {
   if (nextHref) return () => nextHref
   if (isDefaultProject) return () => `/${ABOUT_PATH}`
+  return (saved: Project) => itemUrl(saved, siteKind)
 }

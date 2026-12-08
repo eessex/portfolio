@@ -4,7 +4,7 @@ import {
   isArtistProjectType,
   type ProjectType,
   ProjectTypes
-} from '@/lib/projects/schemas'
+} from '@/lib/projects/project-types'
 
 /**
  * Who the site is, derived from its default project's type (never
@@ -57,6 +57,14 @@ export function siteProfile(kind: SiteKind): SiteProfile {
   return siteProfiles[kind]
 }
 
+/** A label site's roster artist: under `/artists`, without dates. */
+export function isRosterProject(
+  type: ProjectType | undefined,
+  kind: SiteKind
+) {
+  return kind === 'label' && isArtistProjectType(type)
+}
+
 /**
  * Whether a project's dates are shown (and its start date required on
  * save): a label site's roster artists have none, since a roster
@@ -66,7 +74,7 @@ export function isProjectDateShown(
   type: ProjectType | undefined,
   kind: SiteKind
 ) {
-  return !(kind === 'label' && isArtistProjectType(type))
+  return !isRosterProject(type, kind)
 }
 
 /**

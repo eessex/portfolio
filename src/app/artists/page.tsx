@@ -4,8 +4,8 @@ import { redirect } from 'next/navigation'
 import ListLayout from '@/app/(item-pages)/list-layout'
 import { fetchCachedProjectsFirstPage } from '@/lib/projects/cached'
 import { ARTISTS_LABEL } from '@/lib/projects/labels'
-import { artistProjectTypes } from '@/lib/projects/schemas'
-import { siteIdentity } from '@/lib/projects/site-identity'
+import { artistProjectTypes } from '@/lib/projects/project-types'
+import { knownSiteKind } from '@/lib/projects/site-identity'
 import type {
   FetchProjectsResult,
   ProjectClient
@@ -27,7 +27,8 @@ const rosterOptions = {
 
 export default async function ArtistsPage() {
   // only a label has a roster; other sites list every project
-  if ((await siteIdentity()).kind !== 'label') {
+  const kind = await knownSiteKind()
+  if (kind && kind !== 'label') {
     redirect(`/${PagePaths.projects}`)
   }
 
@@ -50,8 +51,8 @@ async function ArtistsList() {
       initialItems={artists}
       isExpandedOnLoad
       isCategoryVisible
-      // a roster artist's dates have no clear public meaning
-      isDateHidden
+      // only a label site gets here
+      siteKind='label'
       searchParams={{
         ...rosterOptions,
         types: rosterOptions.types.join(',')

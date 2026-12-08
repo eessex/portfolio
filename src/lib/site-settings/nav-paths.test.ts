@@ -14,10 +14,11 @@ describe('siteNavPaths', () => {
     ])
   })
 
-  it('offers Artists in place of Projects on label sites', () => {
+  it('offers Artists as well on label sites', () => {
     expect(siteNavPaths('label')).toEqual([
       'events',
       'releases',
+      'projects',
       'artists',
       'about'
     ])
@@ -29,16 +30,13 @@ describe('siteNavItems', () => {
     expect(siteNavItems('label')).toEqual(DEFAULT_NAV_ITEMS)
   })
 
-  it('shows a saved projects item as artists on a label site, in place', () => {
-    expect(
-      siteNavItems('label', [
-        { path: 'projects', label: 'Roster' },
-        { path: 'about' }
-      ])
-    ).toEqual([
+  it('keeps projects and artists apart on a label site', () => {
+    const saved = [
       { path: 'artists', label: 'Roster' },
-      { path: 'about' }
-    ])
+      { path: 'projects' }
+    ] as const
+
+    expect(siteNavItems('label', [...saved])).toEqual(saved)
   })
 
   it('shows a saved artists item as projects on an artist site', () => {
@@ -47,13 +45,13 @@ describe('siteNavItems', () => {
     ])
   })
 
-  it('keeps the first of a saved projects and artists pair', () => {
+  it('keeps the first of a saved pair on an artist site', () => {
     expect(
-      siteNavItems('label', [
+      siteNavItems('music', [
         { path: 'artists' },
         { path: 'events' },
         { path: 'projects' }
       ])
-    ).toEqual([{ path: 'artists' }, { path: 'events' }])
+    ).toEqual([{ path: 'projects' }, { path: 'events' }])
   })
 })

@@ -11,6 +11,10 @@ import type { Publisher } from '@/lib/publishers/schemas/db'
 
 export interface SiteIdentity {
   kind: SiteKind
+  /** Unset on the read-error fallback. */
+  isDefaultProjectCreated?: boolean
+  /** The read failed, so `kind` is a guess. */
+  isFallback?: boolean
   /**
    * The publisher the site releases as: the default project's own
    * publisher, else the built-in Self-released one. Undefined only
@@ -30,8 +34,14 @@ export async function siteIdentity(): Promise<SiteIdentity> {
     return await fetchCachedSiteIdentity()
   } catch (err) {
     console.error('Failed to read the site identity:', err)
-    return { kind: 'music' }
+    return { kind: 'music', isFallback: true }
   }
+}
+
+/** The kind for a redirect: undefined on the fallback, which mustn't move a page. */
+export async function knownSiteKind(): Promise<SiteKind | undefined> {
+  const { kind, isFallback } = await siteIdentity()
+  return isFallback ? undefined : kind
 }
 
 /**
@@ -72,10 +82,15 @@ async function fetchCachedSiteIdentity(): Promise<SiteIdentity> {
   // project saves and publisher saves/deletes both update it
   cacheTag('projects')
 
-  const { type, publisherId, builtInPublisherId } =
-    await fetchSiteIdentitySource()
+  const {
+    type,
+    publisherId,
+    builtInPublisherId,
+    isDefaultProjectCreated
+  } = await fetchSiteIdentitySource()
   return {
     kind: siteKindForType(type),
+    isDefaultProjectCreated,
     housePublisherId: publisherId ?? builtInPublisherId
   }
 }

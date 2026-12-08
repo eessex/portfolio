@@ -3,6 +3,7 @@
 import { imageAspect } from '@/lib/images/util'
 import { PROJECTS_LABEL } from '@/lib/projects/labels'
 import type { ProjectType } from '@/lib/projects/schemas'
+import type { SiteKind } from '@/lib/projects/site-profile'
 import type { ProjectClient } from '@/lib/projects/types'
 import type { CarouselMediaHeights } from '@/ui/carousel/carousel'
 import {
@@ -26,11 +27,13 @@ const MEDIA_HEIGHTS: CarouselMediaHeights = {
  */
 export function ProjectsCarousel({
   initialProjects,
-  excludedTypes
+  excludedTypes,
+  siteKind
 }: {
   initialProjects: ProjectClient[]
   /** the types `initialProjects` left out, for the refetch */
   excludedTypes?: readonly ProjectType[]
+  siteKind?: SiteKind
 }) {
   const projects = useOtherProjects(initialProjects, excludedTypes)
 
@@ -56,6 +59,7 @@ export function ProjectsCarousel({
             isCategoryVisible
             isLazy
             isMediaIconsVisible
+            siteKind={siteKind}
           />
         </CarouselItem>
       ))}

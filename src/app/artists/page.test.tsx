@@ -1,8 +1,12 @@
 import ProjectsPage from '@/app/(item-pages)/projects/page'
 import ArtistsPage from '@/app/artists/page'
-import { siteIdentity } from '@/lib/projects/site-identity'
+import {
+  knownSiteKind,
+  siteIdentity
+} from '@/lib/projects/site-identity'
 
 jest.mock('@/lib/projects/site-identity', () => ({
+  knownSiteKind: jest.fn(),
   siteIdentity: jest.fn()
 }))
 jest.mock('@/lib/projects/cached', () => ({
@@ -14,33 +18,69 @@ jest.mock('next/navigation', () => ({
   })
 }))
 
+const mockKnownSiteKind = jest.mocked(knownSiteKind)
 const mockSiteIdentity = jest.mocked(siteIdentity)
 
 describe('/artists', () => {
   it('redirects to /projects outside a label site', async () => {
-    mockSiteIdentity.mockResolvedValueOnce({ kind: 'music' })
+    mockKnownSiteKind.mockResolvedValueOnce('music')
 
     await expect(ArtistsPage()).rejects.toThrow('redirect:/projects')
   })
 
   it('renders on a label site', async () => {
-    mockSiteIdentity.mockResolvedValueOnce({ kind: 'label' })
+    mockKnownSiteKind.mockResolvedValueOnce('label')
 
     await expect(ArtistsPage()).resolves.toBeTruthy()
   })
 })
 
-describe('/projects', () => {
-  it('redirects to /artists on a label site', async () => {
-    mockSiteIdentity.mockResolvedValueOnce({ kind: 'label' })
+it('renders /artists when the site kind can’t be read', async () => {
+  mockKnownSiteKind.mockResolvedValueOnce(undefined)
 
-    await expect(ProjectsPage()).rejects.toThrow('redirect:/artists')
+  await expect(ArtistsPage()).resolves.toBeTruthy()
+})
+
+describe('/projects', () => {
+  async function renderList(kind: 'label' | 'music') {
+    const { fetchCachedProjectsFirstPage } = jest.requireMock(
+      '@/lib/projects/cached'
+    )
+    fetchCachedProjectsFirstPage.mockResolvedValueOnce({
+      res: { allProjects: [] },
+      nextCursor: null,
+      totalCount: 0
+    })
+    mockSiteIdentity.mockResolvedValueOnce({ kind })
+
+    const table = await ProjectsPage().props.children.type()
+    return { fetchCachedProjectsFirstPage, table }
+  }
+
+  it('lists every project outside a label site', async () => {
+    const { fetchCachedProjectsFirstPage, table } =
+      await renderList('music')
+
+    expect(fetchCachedProjectsFirstPage).toHaveBeenCalledWith(false, {
+      isDefaultExcluded: true
+    })
+    expect(table.props.searchParams).toEqual({
+      isDefaultExcluded: true
+    })
   })
 
-  it('renders outside a label site', async () => {
-    mockSiteIdentity.mockResolvedValueOnce({ kind: 'music' })
+  it('leaves the roster to /artists on a label site', async () => {
+    const { fetchCachedProjectsFirstPage, table } =
+      await renderList('label')
 
-    await expect(ProjectsPage()).resolves.toBeTruthy()
+    expect(fetchCachedProjectsFirstPage).toHaveBeenCalledWith(false, {
+      isDefaultExcluded: true,
+      excludedTypes: ['band', 'solo', 'collaborative']
+    })
+    expect(table.props.searchParams).toEqual({
+      isDefaultExcluded: true,
+      excludedTypes: 'band,solo,collaborative'
+    })
   })
 })
 
@@ -54,7 +94,7 @@ describe('the roster list', () => {
       nextCursor: null,
       totalCount: 0
     })
-    mockSiteIdentity.mockResolvedValueOnce({ kind: 'label' })
+    mockKnownSiteKind.mockResolvedValueOnce('label')
 
     const page = await ArtistsPage()
     const list = page.props.children
@@ -65,7 +105,7 @@ describe('the roster list', () => {
       types: ['band', 'solo', 'collaborative'],
       orderBy: 'name'
     })
-    expect(table.props.isDateHidden).toBe(true)
+    expect(table.props.siteKind).toBe('label')
     expect(table.props.searchParams).toEqual({
       isDefaultExcluded: true,
       types: 'band,solo,collaborative',

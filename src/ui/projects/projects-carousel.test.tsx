@@ -63,6 +63,19 @@ describe('ProjectsCarousel', () => {
     ).toBeInTheDocument()
   })
 
+  it('links a label site’s roster artist to /artists, without dates', () => {
+    render(
+      <ProjectsCarousel
+        initialProjects={[projectFixtureBand]}
+        siteKind='label'
+      />
+    )
+
+    const link = screen.getByRole('link', { name: /Band 1/ })
+    expect(link).toHaveAttribute('href', '/artists/band-1')
+    expect(link.closest('article')).not.toHaveTextContent('present')
+  })
+
   it('shows the draft badge on the image, keeping it in the title for screen readers', () => {
     render(
       <ProjectsCarousel

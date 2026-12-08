@@ -22,8 +22,9 @@ export type PagePath = (typeof pagePaths)[number]
 export const ABOUT_PATH = 'about'
 
 /**
- * Path of a label site's roster index: its artist projects, which keep
- * their pages at `/projects/{slug}`. Not a `PagePath` either.
+ * Path of a label site's roster: the index of its artist projects and
+ * their `/artists/{slug}` pages. Not a `PagePath` either: they're
+ * projects, created and edited under `/projects`.
  */
 export const ARTISTS_PATH = 'artists'
 

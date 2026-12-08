@@ -8,6 +8,7 @@ import {
 import { resolveEditItemId } from '@/app/(item-pages)/resolve-page-item'
 import { fetchCachedEventById } from '@/lib/events/cached'
 import { fetchEventById } from '@/lib/events/data'
+import { siteIdentity } from '@/lib/projects/site-identity'
 import { PagePaths } from '@/lib/schemas'
 import type { PageItemProps } from '@/lib/types'
 import { EditEventForm } from '@/ui/events/edit-event-form'
@@ -43,13 +44,16 @@ async function EditEvent({ params }: PageItemProps) {
   const { slug } = await params
   const id = await resolveEditItemId(PagePaths.events, slug)
   // uncached: saving a stale form drops child ids added since
-  const event = await fetchEventById(id, true)
+  const [event, { kind }] = await Promise.all([
+    fetchEventById(id, true),
+    siteIdentity()
+  ])
 
   if (!event) return notFound()
 
   return (
     <FormPageLayout title={editItemTitle(title, event)}>
-      <EditEventForm event={event} />
+      <EditEventForm event={event} siteKind={kind} />
     </FormPageLayout>
   )
 }

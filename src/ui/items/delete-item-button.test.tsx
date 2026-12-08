@@ -9,11 +9,15 @@ jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: pushMock })
 }))
 
-function renderComponent(deleteItem: jest.Mock) {
+function renderComponent(
+  deleteItem: jest.Mock,
+  description?: string
+) {
   return render(
     <ToastProvider>
       <DeleteItemButton
         deleteItem={deleteItem}
+        description={description}
         itemLabel='project'
         redirectTo='/projects'
       />
@@ -40,6 +44,18 @@ describe('DeleteItemButton', () => {
     )
 
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('explains what else deleting does, when given', () => {
+    renderComponent(jest.fn(), 'Its releases will move.')
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /^delete project$/i })
+    )
+
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      "Its releases will move.This can't be undone."
+    )
   })
 
   it('closes the dialog without deleting when cancelled', () => {

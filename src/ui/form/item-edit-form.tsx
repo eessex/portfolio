@@ -18,6 +18,7 @@ import { DeleteItemButton } from '@/ui/items/delete-item-button'
 export function ItemEditForm<T extends { slug: string }>({
   action,
   children,
+  deleteDescription,
   deleteItem,
   path,
   savedHref = (item) => `/${path}/${item.slug}`,
@@ -26,6 +27,8 @@ export function ItemEditForm<T extends { slug: string }>({
 }: {
   action: (formData: FormData) => Promise<FormResponse<T>>
   children: React.ReactNode
+  /** What else deleting does, for its confirmation. */
+  deleteDescription?: string
   /** Omit to hide the Delete button (e.g. a new item). */
   deleteItem?: () => Promise<FormResponse<unknown>>
   path: PagePath
@@ -64,6 +67,7 @@ export function ItemEditForm<T extends { slug: string }>({
         <div className={styles['delete-button-container']}>
           <DeleteItemButton
             deleteItem={deleteItem}
+            description={deleteDescription}
             itemLabel={pagePathSingulars[path]}
             redirectTo={`/${path}`}
           />

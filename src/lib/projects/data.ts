@@ -301,6 +301,7 @@ export async function fetchSiteIdentitySource(): Promise<{
   type?: ProjectType
   publisherId?: string
   builtInPublisherId?: string
+  isDefaultProjectCreated: boolean
 }> {
   let rows
   try {
@@ -308,6 +309,7 @@ export async function fetchSiteIdentitySource(): Promise<{
       SELECT
         p.type,
         p.publisher_id,
+        p.id IS NOT NULL AS is_default_project_created,
         (
           SELECT id FROM publishers WHERE is_built_in LIMIT 1
         ) AS built_in_publisher_id
@@ -323,6 +325,7 @@ export async function fetchSiteIdentitySource(): Promise<{
   return {
     type: type.success ? type.data : undefined,
     publisherId: row?.publisher_id ?? undefined,
-    builtInPublisherId: row?.built_in_publisher_id ?? undefined
+    builtInPublisherId: row?.built_in_publisher_id ?? undefined,
+    isDefaultProjectCreated: !!row?.is_default_project_created
   }
 }

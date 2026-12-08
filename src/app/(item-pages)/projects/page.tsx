@@ -1,14 +1,14 @@
 import type { Metadata } from 'next'
-import { redirect } from 'next/navigation'
 
 import ListLayout from '@/app/(item-pages)/list-layout'
 import { fetchCachedProjectsFirstPage } from '@/lib/projects/cached'
 import { siteIdentity } from '@/lib/projects/site-identity'
+import { aboutExcludedProjectTypes } from '@/lib/projects/site-profile'
 import type {
   FetchProjectsResult,
   ProjectClient
 } from '@/lib/projects/types'
-import { ARTISTS_PATH, PagePaths } from '@/lib/schemas'
+import { PagePaths } from '@/lib/schemas'
 import { formattedItemType } from '@/ui/format/items'
 import { ItemsTable } from '@/ui/items/items-table/items-table'
 
@@ -18,14 +18,7 @@ const title = formattedItemType(path, false, true)
 
 export const metadata: Metadata = { title, description }
 
-export default async function ProjectsPage() {
-  // a label lists its roster at /artists instead; its other projects
-  // stay on the /about carousel, and project pages stay at
-  // /projects/<slug>
-  if ((await siteIdentity()).kind === 'label') {
-    redirect(`/${ARTISTS_PATH}`)
-  }
-
+export default function ProjectsPage() {
   return (
     <ListLayout title={title} itemType={path}>
       <ProjectsList />
@@ -34,8 +27,12 @@ export default async function ProjectsPage() {
 }
 
 async function ProjectsList() {
+  const { kind } = await siteIdentity()
+  // a label's roster is listed at /artists instead
+  const excludedTypes = aboutExcludedProjectTypes(kind)
   const projects = await fetchCachedProjectsFirstPage(false, {
-    isDefaultExcluded: true
+    isDefaultExcluded: true,
+    ...(excludedTypes && { excludedTypes })
   })
 
   return (
@@ -44,7 +41,13 @@ async function ProjectsList() {
       initialItems={projects}
       isExpandedOnLoad
       isCategoryVisible
-      searchParams={{ isDefaultExcluded: true }}
+      siteKind={kind}
+      searchParams={{
+        isDefaultExcluded: true,
+        ...(excludedTypes && {
+          excludedTypes: excludedTypes.join(',')
+        })
+      }}
     />
   )
 }

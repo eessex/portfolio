@@ -3,9 +3,13 @@ import NextLink from 'next/link'
 import React from 'react'
 
 import { MOBILE_CONTENT_SIZE } from '@/lib/images/util'
+import type { SiteKind } from '@/lib/projects/site-profile'
 import type { PageItemClient } from '@/lib/types'
 import { formattedItemType } from '@/ui/format/items'
-import { FormattedItemDate } from '@/ui/items/item-date'
+import {
+  FormattedItemDate,
+  isItemDateShown
+} from '@/ui/items/item-date'
 import {
   itemCategory,
   ItemCoverImage,
@@ -30,7 +34,8 @@ export function ItemCard({
   isMediaIconsVisible,
   isPathTypeVisible,
   isTextOnly,
-  item
+  item,
+  siteKind
 }: {
   children?: React.ReactNode
   className?: string
@@ -52,9 +57,11 @@ export function ItemCard({
   isPathTypeVisible?: boolean
   isTextOnly?: boolean
   item: PageItemClient
+  /** a label's roster artists link to `/artists` and show no dates */
+  siteKind?: SiteKind
 }) {
   if (!item) return null
-  const linkTarget = itemUrl(item)
+  const linkTarget = itemUrl(item, siteKind)
   const category = isCategoryVisible && itemCategory(item)
   const media = itemMedia(item)
   return (
@@ -113,9 +120,11 @@ export function ItemCard({
           </p>
         )}
 
-        <p className={styles['card-item-date']}>
-          <FormattedItemDate item={item} />
-        </p>
+        {isItemDateShown(item, siteKind) && (
+          <p className={styles['card-item-date']}>
+            <FormattedItemDate item={item} />
+          </p>
+        )}
 
         {isMediaIconsVisible && (media.isAudio || media.isVideo) && (
           <p className={styles['card-media-icons']}>

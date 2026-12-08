@@ -75,7 +75,9 @@ async function fetchNavStatuses(
   kind: SiteKind
 ): Promise<NavItemStatuses> {
   const paths = siteNavPaths(kind)
-  const statuses = await Promise.all(paths.map(fetchNavItemStatus))
+  const statuses = await Promise.all(
+    paths.map((path) => fetchNavItemStatus(path, kind))
+  )
   return Object.fromEntries(
     paths.map((path, i) => [path, statuses[i]])
   ) as NavItemStatuses

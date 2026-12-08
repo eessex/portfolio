@@ -4,6 +4,7 @@ import { connection } from 'next/server'
 import { currentSession } from '@/lib/auth/guard'
 import { ACCOUNT_URL, SETTINGS_URL } from '@/lib/auth/paths'
 import { SUBSCRIBERS_PATH } from '@/lib/email-subscriptions/paths'
+import type { SiteKind } from '@/lib/projects/site-profile'
 import { dashboardItemTypes } from '@/lib/schemas'
 import { camelToSentence, snakeToCamel } from '@/lib/strings'
 import { LogoutButton } from '@/ui/buttons/logout-button'
@@ -40,12 +41,15 @@ function AdminMenuGroup({
 }
 
 /** Paths left off the bar, so their pages stay one click away */
-async function hiddenItems(navPaths: NavPath[]): Promise<NavItem[]> {
+async function hiddenItems(
+  navPaths: NavPath[],
+  siteKind: SiteKind
+): Promise<NavItem[]> {
   const items = navItems.filter((item) =>
     navPaths.includes(item.navPath)
   )
   const statuses = await Promise.all(
-    items.map(({ navPath }) => fetchNavItemStatus(navPath))
+    items.map(({ navPath }) => fetchNavItemStatus(navPath, siteKind))
   )
   return items.flatMap((item, i) => {
     const status = statuses[i]
@@ -55,9 +59,11 @@ async function hiddenItems(navPaths: NavPath[]): Promise<NavItem[]> {
 
 export async function AdminMenu({
   hiddenNavPaths,
-  isOnboarding = false
+  isOnboarding = false,
+  siteKind = 'music'
 }: {
   hiddenNavPaths: NavPath[]
+  siteKind?: SiteKind
   /**
    * Site settings aren't saved yet: only settings, users and the
    * account stay, so the menu doesn't lead out of first-run setup.
@@ -69,7 +75,7 @@ export async function AdminMenu({
   // statuses are cached and session-free, so not a waterfall
   const [session, hidden] = await Promise.all([
     currentSession(),
-    isOnboarding ? [] : hiddenItems(hiddenNavPaths)
+    isOnboarding ? [] : hiddenItems(hiddenNavPaths, siteKind)
   ])
   // re-rendered on login/logout, so it keeps useIsAdmin current
   if (!session?.user) return <IsAdminSync isAdmin={false} />

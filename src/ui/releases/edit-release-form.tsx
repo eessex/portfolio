@@ -2,7 +2,10 @@
 
 import { useState } from 'react'
 
-import { PROJECT_LABEL } from '@/lib/projects/labels'
+import {
+  type SiteKind,
+  siteProfile
+} from '@/lib/projects/site-profile'
 import type {
   FetchProjectsResult,
   ProjectClient
@@ -47,13 +50,18 @@ type EditReleaseFormProps = {
   release?: ReleaseClient
   /** new editions start on it (a label site's house publisher) */
   housePublisher?: Publisher
+  /** words the project and artist fields */
+  siteKind?: SiteKind
 }
 
 function ReleaseFormFields({
   release,
-  housePublisher
+  housePublisher,
+  siteKind = 'music'
 }: EditReleaseFormProps) {
   const errors = useFormErrors()
+  const { projectPickerLabel, artistFieldLabel } =
+    siteProfile(siteKind)
   const initialProject = release?.project as ProjectClient | undefined
   const [project, setProject] = useState(initialProject)
   const [artist, setArtist] = useState(
@@ -84,7 +92,7 @@ function ReleaseFormFields({
       <div>
         <ItemPicker<never, ProjectClient, FetchProjectsResult>
           itemType={PagePaths.projects}
-          label={PROJECT_LABEL}
+          label={projectPickerLabel}
           existingItem={initialProject}
           renderExistingResult={formatProjectResult}
           onSelectionChange={handleProjectChange}
@@ -102,7 +110,7 @@ function ReleaseFormFields({
         value={artist}
         onChange={(e) => setArtist(e.target.value)}
         errors={errors?.artist}
-        label='Artist name'
+        label={artistFieldLabel}
         description='The artist(s) this release is attributed to.'
       />
       <Select
@@ -163,7 +171,8 @@ function ReleaseFormFields({
 
 export function EditReleaseForm({
   release,
-  housePublisher
+  housePublisher,
+  siteKind
 }: EditReleaseFormProps) {
   return (
     <ItemEditForm
@@ -175,6 +184,7 @@ export function EditReleaseForm({
       <ReleaseFormFields
         release={release}
         housePublisher={housePublisher}
+        siteKind={siteKind}
       />
     </ItemEditForm>
   )

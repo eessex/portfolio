@@ -1,5 +1,6 @@
 import {
   isProjectDateShown,
+  isRosterProject,
   siteKindForType,
   siteProfile
 } from '@/lib/projects/site-profile'
@@ -31,6 +32,15 @@ describe('siteProfile', () => {
       artistFieldLabel: 'Artist name',
       isHousePublisherUsed: false
     })
+  })
+})
+
+describe('isRosterProject', () => {
+  it('is an artist project on a label site', () => {
+    expect(isRosterProject('band', 'label')).toBe(true)
+    expect(isRosterProject('recordLabel', 'label')).toBe(false)
+    expect(isRosterProject(undefined, 'label')).toBe(false)
+    expect(isRosterProject('band', 'music')).toBe(false)
   })
 })
 

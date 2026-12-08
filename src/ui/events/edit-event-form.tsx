@@ -3,7 +3,10 @@
 import { DEFAULT_TIME_ZONE } from '@/lib/dates'
 import { deleteEvent, editEvent } from '@/lib/events/actions'
 import type { EventClient } from '@/lib/events/types'
-import { PROJECT_LABEL } from '@/lib/projects/labels'
+import {
+  type SiteKind,
+  siteProfile
+} from '@/lib/projects/site-profile'
 import type {
   FetchProjectsResult,
   ProjectClient
@@ -40,9 +43,14 @@ import {
 
 type EditEventFormProps = {
   event?: EventClient
+  /** words the project field */
+  siteKind?: SiteKind
 }
 
-function EventFormFields({ event }: EditEventFormProps) {
+function EventFormFields({
+  event,
+  siteKind = 'music'
+}: EditEventFormProps) {
   const errors = useFormErrors()
 
   return (
@@ -59,7 +67,7 @@ function EventFormFields({ event }: EditEventFormProps) {
       />
       <ItemPicker<never, ProjectClient, FetchProjectsResult>
         itemType={PagePaths.projects}
-        label={PROJECT_LABEL}
+        label={siteProfile(siteKind).projectPickerLabel}
         existingItem={event?.project as ProjectClient | undefined}
         renderExistingResult={formatProjectResult}
       />
@@ -130,7 +138,10 @@ function EventFormFields({ event }: EditEventFormProps) {
   )
 }
 
-export function EditEventForm({ event }: EditEventFormProps) {
+export function EditEventForm({
+  event,
+  siteKind
+}: EditEventFormProps) {
   return (
     <ItemEditForm
       version={event?.updatedAt ?? event?.createdAt}
@@ -138,7 +149,7 @@ export function EditEventForm({ event }: EditEventFormProps) {
       action={(formData) => editEvent(formData, event?.id)}
       deleteItem={event && (() => deleteEvent(event))}
     >
-      <EventFormFields event={event} />
+      <EventFormFields event={event} siteKind={siteKind} />
     </ItemEditForm>
   )
 }

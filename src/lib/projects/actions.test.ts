@@ -838,6 +838,24 @@ describe('Project Actions', () => {
         expect(mockSql).not.toHaveBeenCalled()
       })
 
+      it('keeps stored dates when a roster form submits none', async () => {
+        mockSiteIdentity.mockResolvedValue({ kind: 'label' })
+        const startDate = new Date('2019-05-01')
+        mockSql
+          .mockResolvedValueOnce([
+            { ...projectFixtureAlpha, startDate }
+          ]) // fetchProjectById
+          .mockResolvedValueOnce([projectFixtureAlpha])
+
+        const res = await editProject(
+          formDataFromObject({ type: 'band', title: 'Band' }),
+          projectFixtureAlpha.id
+        )
+
+        expect(res!.ok).toBe(true)
+        expect(mockSql.mock.calls[1]).toContainEqual(startDate)
+      })
+
       it('is required for a roster type on an artist site', async () => {
         const res = await editProject(
           formDataFromObject({ type: 'band', title: 'Band' })

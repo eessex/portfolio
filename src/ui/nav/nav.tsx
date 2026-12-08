@@ -50,7 +50,7 @@ export async function Nav() {
     siteSettings?.navItems
   )
   const statuses = await Promise.all(
-    shownItems.map(({ navPath }) => fetchNavItemStatus(navPath))
+    shownItems.map(({ navPath }) => fetchNavItemStatus(navPath, kind))
   )
 
   const items: NavItem[] = shownItems.flatMap((item, i) => {
@@ -93,6 +93,7 @@ export async function Nav() {
           <AdminMenu
             hiddenNavPaths={hiddenNavPaths}
             isOnboarding={isOnboarding}
+            siteKind={kind}
           />
         </Suspense>
       }

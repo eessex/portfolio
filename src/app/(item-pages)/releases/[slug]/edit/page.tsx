@@ -6,7 +6,10 @@ import {
   generateEditItemMetadata
 } from '@/app/(item-pages)/edit-item-metadata'
 import { resolveEditItemId } from '@/app/(item-pages)/resolve-page-item'
-import { fetchActiveHousePublisher } from '@/lib/projects/site-identity'
+import {
+  fetchActiveHousePublisher,
+  siteIdentity
+} from '@/lib/projects/site-identity'
 import { fetchCachedReleaseById } from '@/lib/releases/cached'
 import { fetchReleaseById } from '@/lib/releases/data'
 import { PagePaths } from '@/lib/schemas'
@@ -44,9 +47,10 @@ async function EditRelease({ params }: PageItemProps) {
   const { slug } = await params
   const id = await resolveEditItemId(PagePaths.releases, slug)
   // uncached: saving a stale form drops child ids added since
-  const [release, housePublisher] = await Promise.all([
+  const [release, housePublisher, { kind }] = await Promise.all([
     fetchReleaseById(id, true),
-    fetchActiveHousePublisher()
+    fetchActiveHousePublisher(),
+    siteIdentity()
   ])
 
   if (!release) return notFound()
@@ -56,6 +60,7 @@ async function EditRelease({ params }: PageItemProps) {
       <EditReleaseForm
         release={release}
         housePublisher={housePublisher}
+        siteKind={kind}
       />
     </FormPageLayout>
   )

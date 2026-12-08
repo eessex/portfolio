@@ -1,11 +1,7 @@
 import type { SiteKind } from '@/lib/projects/site-profile'
 import { ABOUT_PATH, ARTISTS_PATH, PagePaths } from '@/lib/schemas'
 
-/**
- * The menubar's possible items, in default order. A site offers either
- * `projects` or `artists` (a label's roster), never both: see
- * `siteNavPaths`.
- */
+/** The menubar's possible items, in default order. */
 export const navPaths = [
   PagePaths.events,
   PagePaths.releases,
@@ -30,34 +26,26 @@ export const DEFAULT_NAV_ITEMS: NavItemSetting[] = [
   { path: ABOUT_PATH }
 ]
 
-/** The index a site of this kind lists its projects at */
-function projectsNavPath(kind: SiteKind): NavPath {
-  return kind === 'label' ? ARTISTS_PATH : PagePaths.projects
-}
-
 /** The items a site of this kind offers, in default order */
 export function siteNavPaths(kind: SiteKind): NavPath[] {
-  const shown = projectsNavPath(kind)
+  // only a label has a roster
   return navPaths.filter(
-    (path) =>
-      (path !== PagePaths.projects && path !== ARTISTS_PATH) ||
-      path === shown
+    (path) => path !== ARTISTS_PATH || kind === 'label'
   )
 }
 
 /**
- * A saved menu as this kind of site shows it: a saved `projects` or
- * `artists` item becomes the site's own projects index, so a site
- * whose default project changes type keeps the item in place.
+ * A saved menu as this kind of site shows it: off a label site, a
+ * saved `artists` item becomes `projects`, where its artists list.
  */
 export function siteNavItems(
   kind: SiteKind,
   settings: NavItemSetting[] = DEFAULT_NAV_ITEMS
 ): NavItemSetting[] {
-  const shown = projectsNavPath(kind)
+  if (kind === 'label') return settings
   const items = settings.map((item) =>
-    item.path === PagePaths.projects || item.path === ARTISTS_PATH
-      ? { ...item, path: shown }
+    item.path === ARTISTS_PATH
+      ? { ...item, path: PagePaths.projects }
       : item
   )
   // a menu saved with both keeps the first

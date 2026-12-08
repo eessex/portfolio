@@ -417,24 +417,31 @@ describe('Nav', () => {
       mockSiteIdentity.mockResolvedValue({ kind: 'label' })
     })
 
-    it('shows a saved Projects item as Artists, from the roster', async () => {
+    it('shows Projects and Artists apart, the roster under Artists', async () => {
       mockContent({ events: 'published' })
-      mockNavItems([{ path: 'events' }, { path: 'projects' }])
+      mockNavItems([{ path: 'projects' }, { path: 'artists' }])
 
       const { items } = await navProps()
 
       expect(items).toEqual([
-        expect.objectContaining({ navPath: 'events' }),
+        expect.objectContaining({
+          navPath: 'projects',
+          href: '/projects'
+        }),
         expect.objectContaining({
           navPath: 'artists',
           href: '/artists',
-          label: 'Artists',
-          status: 'published'
+          label: 'Artists'
         })
       ])
+      const artistTypes = ['band', 'solo', 'collaborative']
       expect(mockProjects).toHaveBeenCalledWith(false, {
         isDefaultExcluded: true,
-        types: ['band', 'solo', 'collaborative']
+        excludedTypes: artistTypes
+      })
+      expect(mockProjects).toHaveBeenCalledWith(false, {
+        isDefaultExcluded: true,
+        types: artistTypes
       })
     })
 
@@ -453,12 +460,13 @@ describe('Nav', () => {
       ])
     })
 
-    it('offers Artists, not Projects, among the hidden items', async () => {
+    it('offers both Projects and Artists among the hidden items', async () => {
       mockContent({})
       mockNavItems([{ path: 'events' }])
 
       expect(await hiddenNavPaths()).toEqual([
         'releases',
+        'projects',
         'artists',
         'about'
       ])

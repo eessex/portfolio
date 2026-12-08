@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { embedCodeSchema } from '@/lib/embed-codes/schemas/db'
 import { imageSchema } from '@/lib/images/schemas/db'
 import { linkSchema } from '@/lib/links/schemas/db'
+import { projectTypes } from '@/lib/projects/project-types'
 import { publisherSchema } from '@/lib/publishers/schemas/db'
 import { PagePaths } from '@/lib/schemas'
 import {
@@ -14,44 +15,19 @@ import {
 } from '@/lib/schemas/fields'
 import { date, uuid } from '@/lib/schemas/primitives'
 
-export const projectTypes = [
-  'band',
-  'collaborative',
-  'eventSeries',
-  'radioShow',
-  'recordLabel',
-  'solo'
-] as const
-export const projectTypeSchema = z.enum(projectTypes)
-export const ProjectTypes = Object.fromEntries(
-  projectTypes.map((v) => [v, v])
-) as {
-  [K in (typeof projectTypes)[number]]: K
-}
-export type ProjectType = z.infer<typeof projectTypeSchema>
+export {
+  artistProjectTypes,
+  isArtistProjectType,
+  type ProjectType,
+  ProjectTypes,
+  projectTypes
+} from '@/lib/projects/project-types'
 
-/**
- * Project types that are an artist (a label site's roster); every
- * other type is a non-artist project (an imprint, event series or
- * radio show). Derived from the type, so changing it moves a project
- * between roles with no data change.
- */
-export const artistProjectTypes = [
-  ProjectTypes.band,
-  ProjectTypes.solo,
-  ProjectTypes.collaborative
-] as const satisfies readonly ProjectType[]
+export const projectTypeSchema = z.enum(projectTypes)
 
 /** How a project list is ordered: by date (the default), or by name */
 export const projectsOrderBys = ['date', 'name'] as const
 export type ProjectsOrderBy = (typeof projectsOrderBys)[number]
-
-export function isArtistProjectType(type?: ProjectType) {
-  return (
-    !!type &&
-    (artistProjectTypes as readonly ProjectType[]).includes(type)
-  )
-}
 
 /**
  * Represents a grouping of content that may be associated with multiple events, releases or embedCodes.

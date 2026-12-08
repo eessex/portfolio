@@ -92,6 +92,17 @@ describe('EditReleaseForm', () => {
       expect(screen.getByText(/^project/i)).toBeInTheDocument()
     })
 
+    it('words the project and artist by role on a label site', () => {
+      renderComponent({ siteKind: 'label' })
+
+      expect(screen.getByText(/^roster artist/i)).toBeInTheDocument()
+      expect(screen.getByLabelText(/credited as/i)).toHaveAttribute(
+        'name',
+        'artist'
+      )
+      expect(screen.queryByText(/^project/i)).not.toBeInTheDocument()
+    })
+
     it('has no release date input: editions set it', () => {
       renderComponent()
 

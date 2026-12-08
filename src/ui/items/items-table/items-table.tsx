@@ -5,6 +5,7 @@ import { useId } from 'react'
 
 import type { EventClient } from '@/lib/events/types'
 import type { Link } from '@/lib/links/schemas/db'
+import type { SiteKind } from '@/lib/projects/site-profile'
 import type { Publisher } from '@/lib/publishers/schemas/db'
 import type { ReleaseClient } from '@/lib/releases/types'
 import {
@@ -61,7 +62,7 @@ export function ItemsTable<
   projectId,
   searchParams,
   hiddenPublisherId,
-  isDateHidden
+  siteKind
 }: {
   initialItems: ResultsResponse<TEmbeddedItem, T, S>
   itemType: PagePath | EmbeddedItemType
@@ -83,8 +84,8 @@ export function ItemsTable<
   searchParams?: SearchParams
   /** release rows leave out this publisher's name (the house publisher) */
   hiddenPublisherId?: string
-  /** rows show no date, e.g. a label's roster (`/artists`) */
-  isDateHidden?: boolean
+  /** where project rows link and whether they're dated (`/artists`) */
+  siteKind?: SiteKind
 }) {
   const {
     count,
@@ -170,6 +171,7 @@ export function ItemsTable<
         <ItemsList
           items={groupedItems[featuredKey] as T[]}
           isFeatured
+          siteKind={siteKind}
           title={formattedItemType(itemType, true, true)}
         />
       )}
@@ -268,7 +270,7 @@ export function ItemsTable<
                       itemType={itemType}
                       isAdmin={isAdmin}
                       hiddenPublisherId={hiddenPublisherId}
-                      isDateHidden={isDateHidden}
+                      siteKind={siteKind}
                     />
                   ))}
                 </tbody>
@@ -301,7 +303,7 @@ function ItemsTableItem({
   itemType,
   isAdmin,
   hiddenPublisherId,
-  isDateHidden
+  siteKind
 }: {
   item: PageItemClient | EmbeddedItem
   index: number
@@ -311,7 +313,7 @@ function ItemsTableItem({
   itemType: PagePath | EmbeddedItemType
   isAdmin: boolean
   hiddenPublisherId?: string
-  isDateHidden?: boolean
+  siteKind?: SiteKind
 }) {
   return (
     <ItemsTableRow
@@ -322,7 +324,7 @@ function ItemsTableItem({
       isPathTypeVisible={isPathTypeVisible}
       itemType={itemType}
       isAdmin={isAdmin}
-      isDateHidden={isDateHidden}
+      siteKind={siteKind}
     >
       {itemType === PagePaths.events &&
         formatVenueInline({

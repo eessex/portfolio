@@ -22,23 +22,31 @@ function renderRow(item: ProjectClient, isExpanded: boolean) {
 }
 
 describe('ItemsTableRow', () => {
-  it('shows no date with isDateHidden', () => {
+  it('links a label’s roster row to /artists, with no date', () => {
     const { container } = render(
       <table>
         <tbody>
           <ItemsTableRow
             item={projectFixtureBand}
             itemType={PagePaths.projects}
-            isDateHidden
+            siteKind='label'
           />
         </tbody>
       </table>
     )
 
     expect(container.querySelector('time')).toBeNull()
-    expect(
-      renderRow(projectFixtureBand, false).querySelector('time')
-    ).not.toBeNull()
+    expect(container.querySelector('a')).toHaveAttribute(
+      'href',
+      `/artists/${projectFixtureBand.slug}`
+    )
+
+    const row = renderRow(projectFixtureBand, false)
+    expect(row.querySelector('time')).not.toBeNull()
+    expect(row.querySelector('a')).toHaveAttribute(
+      'href',
+      `/projects/${projectFixtureBand.slug}`
+    )
   })
 
   it('sizes an expanded card by its cover aspect', () => {

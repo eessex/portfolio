@@ -8,6 +8,7 @@ import {
 import { resolveEditItemId } from '@/app/(item-pages)/resolve-page-item'
 import { fetchCachedProjectById } from '@/lib/projects/cached'
 import { fetchProjectById } from '@/lib/projects/data'
+import { siteIdentity } from '@/lib/projects/site-identity'
 import { PagePaths } from '@/lib/schemas'
 import type { PageItemProps } from '@/lib/types'
 import { FormPageLayout } from '@/ui/form/form-page-layout'
@@ -44,14 +45,19 @@ async function EditProject({ params }: PageItemProps) {
   const { slug } = await params
   const id = await resolveEditItemId(PagePaths.projects, slug)
   // uncached: saving a stale form detaches child ids added since
-  const project = await fetchProjectById(id, true)
+  const [project, { kind, isDefaultProjectCreated }] =
+    await Promise.all([fetchProjectById(id, true), siteIdentity()])
 
   if (!project) return notFound()
   if (project.isDefaultProject) redirect(itemEditUrl(project))
 
   return (
     <FormPageLayout title={editItemTitle(title, project)}>
-      <EditProjectForm project={project} />
+      <EditProjectForm
+        project={project}
+        isHandedOffOnDelete={isDefaultProjectCreated}
+        siteKind={kind}
+      />
     </FormPageLayout>
   )
 }

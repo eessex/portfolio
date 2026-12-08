@@ -274,15 +274,53 @@ describe('ItemLayout header', () => {
       ).toHaveAttribute('href', '/artists')
     })
 
-    it("links any other project's category to /about", async () => {
+    it('shows no date for a roster project', async () => {
+      await renderLayout(projectFixtureBand)
+
+      expect(document.querySelector('time')).toBeNull()
+      expect(screen.queryByText(/present/)).not.toBeInTheDocument()
+    })
+
+    it("links a release's roster project as its artist", async () => {
+      await renderLayout({
+        ...releaseFixtureAlbum,
+        project: projectFixtureBand
+      })
+
+      expect(
+        screen.getByRole('link', {
+          name: `Artist: ${projectFixtureBand.title}`
+        })
+      ).toHaveAttribute('href', `/artists/${projectFixtureBand.slug}`)
+    })
+
+    it("links a release's other project as a project", async () => {
+      await renderLayout({
+        ...releaseFixtureAlbum,
+        project: { ...projectFixtureBand, type: 'recordLabel' }
+      })
+
+      expect(
+        screen.getByRole('link', {
+          name: `Project: ${projectFixtureBand.title}`
+        })
+      ).toHaveAttribute(
+        'href',
+        `/projects/${projectFixtureBand.slug}`
+      )
+    })
+
+    it('dates any other project and links its category to /projects', async () => {
       await renderLayout({
         ...projectFixtureBand,
         type: 'eventSeries'
       })
 
+      expect(document.querySelector('time')).not.toBeNull()
+
       expect(
         screen.getByRole('link', { name: /event series/i })
-      ).toHaveAttribute('href', '/about')
+      ).toHaveAttribute('href', '/projects')
     })
 
     it("leaves a release's category link alone", async () => {

@@ -1,5 +1,9 @@
 import { DEFAULT_TIME_ZONE } from '@/lib/dates'
 import type { EventClient } from '@/lib/events/types'
+import {
+  isProjectDateShown,
+  type SiteKind
+} from '@/lib/projects/site-profile'
 import type { ProjectClient } from '@/lib/projects/types'
 import type { ReleaseClient } from '@/lib/releases/types'
 import { PagePaths } from '@/lib/schemas'
@@ -43,6 +47,18 @@ export function itemDisplayDateFormat(
     default:
       return 'sm'
   }
+}
+
+/** False only for a label site's roster artists, which have no dates. */
+export function isItemDateShown(
+  item: PageItemClient,
+  siteKind?: SiteKind
+) {
+  return (
+    !siteKind ||
+    item.path !== PagePaths.projects ||
+    isProjectDateShown((item as ProjectClient).type, siteKind)
+  )
 }
 
 export function FormattedItemDate({

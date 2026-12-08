@@ -1,10 +1,15 @@
 import type { DashboardEmbedCode } from '@/lib/embed-codes/schemas/client'
 import type { DashboardImage } from '@/lib/images/schemas/client'
 import type { DashboardLink } from '@/lib/links/schemas/client'
+import {
+  isRosterProject,
+  type SiteKind
+} from '@/lib/projects/site-profile'
 import type { ProjectClient } from '@/lib/projects/types'
 import type { DashboardPublisher } from '@/lib/publishers/schemas/client'
 import {
   ABOUT_PATH,
+  ARTISTS_PATH,
   type EmbeddedItemType,
   type PagePath,
   PagePaths
@@ -40,12 +45,18 @@ export function pageItemUrl(pagePath: PagePath, slug: string) {
   return `/${pagePath}/${slug}`
 }
 
-export function itemUrl(item: PageItemClient) {
-  if ((item as ProjectClient).isDefaultProject)
-    return `/${ABOUT_PATH}`
+/** Without `siteKind`, a roster artist's link redirects to `/artists`. */
+export function itemUrl(item: PageItemClient, siteKind?: SiteKind) {
+  if (item.path === PagePaths.projects) {
+    const { isDefaultProject, type } = item as ProjectClient
+    if (isDefaultProject) return `/${ABOUT_PATH}`
+    if (siteKind && isRosterProject(type, siteKind))
+      return `/${ARTISTS_PATH}/${item.slug}`
+  }
   return pageItemUrl(item.path, item.slug)
 }
 
+/** Roster artists are edited under `/projects` too, so no site kind */
 export function itemEditUrl(item: PageItemClient) {
   return editUrl(itemUrl(item))
 }

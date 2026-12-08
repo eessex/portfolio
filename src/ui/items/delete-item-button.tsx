@@ -11,10 +11,13 @@ import { useToast } from '@/ui/toast/toast-context'
 
 export function DeleteItemButton<T>({
   deleteItem,
+  description,
   itemLabel,
   redirectTo
 }: {
   deleteItem: () => Promise<FormResponse<T>>
+  /** what else deleting does, above "This can't be undone" */
+  description?: string
   itemLabel: string
   redirectTo: string
 }) {
@@ -61,6 +64,7 @@ export function DeleteItemButton<T>({
           isLoading={isPending}
           onConfirm={handleConfirm}
         >
+          {description && <p>{description}</p>}
           <p>This can&apos;t be undone.</p>
         </Dialog>
       )}

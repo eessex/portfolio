@@ -9,6 +9,8 @@ jest.mock('next/navigation', () => ({
   })
 }))
 
+import { redirect } from 'next/navigation'
+
 import {
   fetchPublishedFirst,
   resolveEditItemId,
@@ -102,6 +104,111 @@ describe('resolvePageItem', () => {
     await expect(
       resolvePageItem(PagePaths.releases, 's', fetchOnly(draft))
     ).rejects.toThrow('redirect:/releases')
+  })
+
+  describe('with a home', () => {
+    const home = (href: string) => ({
+      basePath: 'artists',
+      itemHref: jest.fn(async () => href)
+    })
+
+    it('redirects a missing slug to the home index', async () => {
+      mockResolveSlug.mockResolvedValue(null)
+
+      await expect(
+        resolvePageItem(
+          PagePaths.projects,
+          'x',
+          jest.fn(),
+          home('/artists/x')
+        )
+      ).rejects.toThrow('redirect:/artists')
+    })
+
+    it('sends an old slug straight to the item’s own page', async () => {
+      mockResolveSlug.mockResolvedValue({
+        id: 'a',
+        slug: 'new',
+        isRedirect: true
+      })
+
+      await expect(
+        resolvePageItem(
+          PagePaths.projects,
+          'old',
+          fetchOnly(published),
+          home('/projects/new')
+        )
+      ).rejects.toThrow('redirect:/projects/new')
+      expect(redirect).toHaveBeenCalledTimes(1)
+    })
+
+    it('redirects an item requested away from its page', async () => {
+      mockResolveSlug.mockResolvedValue({
+        id: 'a',
+        slug: 's',
+        isRedirect: false
+      })
+
+      await expect(
+        resolvePageItem(
+          PagePaths.projects,
+          's',
+          fetchOnly(published),
+          home('/projects/s')
+        )
+      ).rejects.toThrow('redirect:/projects/s')
+    })
+
+    it('keeps an item of unknown home under basePath', async () => {
+      const unknown = {
+        basePath: 'artists',
+        itemHref: jest.fn(async () => undefined)
+      }
+      mockResolveSlug.mockResolvedValueOnce({
+        id: 'a',
+        slug: 's',
+        isRedirect: false
+      })
+      const res = await resolvePageItem(
+        PagePaths.projects,
+        's',
+        fetchOnly(published),
+        unknown
+      )
+      expect(res.item).toBe(published)
+
+      mockResolveSlug.mockResolvedValueOnce({
+        id: 'a',
+        slug: 'new',
+        isRedirect: true
+      })
+      await expect(
+        resolvePageItem(
+          PagePaths.projects,
+          'old',
+          fetchOnly(published),
+          unknown
+        )
+      ).rejects.toThrow('redirect:/artists/new')
+    })
+
+    it('returns an item requested at its page', async () => {
+      mockResolveSlug.mockResolvedValue({
+        id: 'a',
+        slug: 's',
+        isRedirect: false
+      })
+
+      const res = await resolvePageItem(
+        PagePaths.projects,
+        's',
+        fetchOnly(published),
+        home('/artists/s')
+      )
+
+      expect(res.item).toBe(published)
+    })
   })
 
   it('fetches by the resolved id', async () => {

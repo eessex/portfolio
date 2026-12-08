@@ -150,7 +150,8 @@ describe('AboutPage', () => {
     expect(carousel.type).toBe(ProjectsCarousel)
     expect(carousel.props).toEqual({
       initialProjects: allProjects,
-      excludedTypes: undefined
+      excludedTypes: undefined,
+      siteKind: 'music'
     })
   })
 

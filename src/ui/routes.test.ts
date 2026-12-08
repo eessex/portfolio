@@ -1,4 +1,5 @@
 import { projectFixtureBand } from '@/lib/projects/fixtures'
+import { releaseFixtureAlbum } from '@/lib/releases/fixtures'
 import {
   dashboardItemEditUrl,
   dashboardUrl,
@@ -20,6 +21,38 @@ describe('itemUrl', () => {
     expect(
       itemUrl({ ...projectFixtureBand, isDefaultProject: true })
     ).toBe('/about')
+  })
+
+  describe('on a label site', () => {
+    it('links a roster artist to /artists', () => {
+      expect(itemUrl(projectFixtureBand, 'label')).toBe(
+        `/artists/${projectFixtureBand.slug}`
+      )
+    })
+
+    it('links any other project to /projects', () => {
+      expect(
+        itemUrl({ ...projectFixtureBand, type: 'radioShow' }, 'label')
+      ).toBe(`/projects/${projectFixtureBand.slug}`)
+    })
+
+    it('links releases and the default project as usual', () => {
+      expect(itemUrl(releaseFixtureAlbum, 'label')).toBe(
+        `/releases/${releaseFixtureAlbum.slug}`
+      )
+      expect(
+        itemUrl(
+          { ...projectFixtureBand, isDefaultProject: true },
+          'label'
+        )
+      ).toBe('/about')
+    })
+  })
+
+  it('links an artist to /projects on a music site', () => {
+    expect(itemUrl(projectFixtureBand, 'music')).toBe(
+      `/projects/${projectFixtureBand.slug}`
+    )
   })
 })
 

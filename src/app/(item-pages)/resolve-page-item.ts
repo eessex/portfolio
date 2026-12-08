@@ -32,6 +32,16 @@ export async function fetchPublishedFirst<T>(
   return { item: draft, isAuthed: true }
 }
 
+/** A page whose items may live under another path (`/artists`). */
+export type PageHome<T> = {
+  basePath: string
+  /**
+   * The item's own page; a request for any other URL goes there.
+   * Undefined when unknown: the item stays under `basePath`.
+   */
+  itemHref: (item: T) => Promise<string | undefined>
+}
+
 /**
  * Resolves a `/{pagePath}/{slug}` page's item for its viewer, shared
  * by the page and its metadata so both apply the same rules: an old
@@ -44,17 +54,26 @@ export async function resolvePageItem<T>(
   fetchById: (
     id: string,
     isIncludingUnpublished: boolean
-  ) => Promise<T | undefined>
+  ) => Promise<T | undefined>,
+  home?: PageHome<T>
 ): Promise<PageItem<T>> {
+  const basePath = home?.basePath ?? pagePath
   const resolved = await resolveSlug(pagePath, slug)
-  if (!resolved) redirect(`/${pagePath}`)
-  if (resolved.isRedirect) redirect(`/${pagePath}/${resolved.slug}`)
+  if (!resolved) redirect(`/${basePath}`)
+  const currentUrl = `/${basePath}/${resolved.slug}`
+  // with a home, an old slug waits for the item: one redirect, below
+  if (resolved.isRedirect && !home) redirect(currentUrl)
 
   const pageItem = await fetchPublishedFirst(
     (isIncludingUnpublished) =>
       fetchById(resolved.id, isIncludingUnpublished)
   )
-  if (!pageItem) redirect(`/${pagePath}`)
+  if (!pageItem) redirect(`/${basePath}`)
+
+  if (home) {
+    const href = (await home.itemHref(pageItem.item)) ?? currentUrl
+    if (resolved.isRedirect || href !== currentUrl) redirect(href)
+  }
 
   return pageItem
 }

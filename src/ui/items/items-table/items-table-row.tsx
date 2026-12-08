@@ -9,6 +9,7 @@ import {
 import type { Image } from '@/lib/images/schemas/db'
 import { imageAspect, MOBILE_CONTENT_SIZE } from '@/lib/images/util'
 import type { Link } from '@/lib/links/schemas/db'
+import type { SiteKind } from '@/lib/projects/site-profile'
 import type { Publisher } from '@/lib/publishers/schemas/db'
 import type { ReleaseClient } from '@/lib/releases/types'
 import {
@@ -23,7 +24,10 @@ import { formattedEmbedCodeTitle } from '@/ui/embed-codes/embed-code-details'
 import { coverImageAspectByHost } from '@/ui/embed-codes/util'
 import { formattedItemType } from '@/ui/format/items'
 import { formattedFilename, formattedLinkUrl } from '@/ui/format/urls'
-import { FormattedItemDate } from '@/ui/items/item-date'
+import {
+  FormattedItemDate,
+  isItemDateShown
+} from '@/ui/items/item-date'
 import {
   itemCategory,
   ItemCoverImage,
@@ -145,12 +149,12 @@ export function ItemsTableRow({
   index,
   isAdmin = false,
   isCategoryVisible = false,
-  isDateHidden = false,
   isExpanded = false,
   isFeatured = false,
   isPathTypeVisible = false,
   item,
-  itemType
+  itemType,
+  siteKind
 }: {
   children?: React.ReactNode
   index?: number
@@ -159,8 +163,6 @@ export function ItemsTableRow({
    */
   isAdmin?: boolean
   isCategoryVisible?: boolean
-  /** leave the date cell empty, e.g. a label's roster (`/artists`) */
-  isDateHidden?: boolean
   isExpanded?: boolean
   isFeatured?: boolean
   isPathTypeVisible?: boolean
@@ -169,6 +171,8 @@ export function ItemsTableRow({
    * The table's item type
    */
   itemType: PagePath | EmbeddedItemType
+  /** a label's roster rows link to `/artists/{slug}`, undated */
+  siteKind?: SiteKind
 }) {
   if (!item) return null
 
@@ -186,7 +190,7 @@ export function ItemsTableRow({
     (hasOwnPage(item) && coverImage) ||
     embeddedItemCoverImage(item as EmbeddedItem, itemType)
   const linkTarget = hasOwnPage(item)
-    ? itemUrl(item)
+    ? itemUrl(item, siteKind)
     : isAdmin
       ? dashboardItemEditUrl(itemType as EmbeddedItemType, item.id)
       : undefined
@@ -303,7 +307,9 @@ export function ItemsTableRow({
 
       <td>
         {hasOwnPage(item) ? (
-          !isDateHidden && <FormattedItemDate item={item} />
+          isItemDateShown(item, siteKind) && (
+            <FormattedItemDate item={item} />
+          )
         ) : (
           <UsedOnPagesLabel item={item} />
         )}

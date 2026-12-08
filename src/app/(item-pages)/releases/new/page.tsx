@@ -1,7 +1,10 @@
 import type { Metadata } from 'next'
 import { Suspense } from 'react'
 
-import { fetchActiveHousePublisher } from '@/lib/projects/site-identity'
+import {
+  fetchActiveHousePublisher,
+  siteIdentity
+} from '@/lib/projects/site-identity'
 import { FormPageLayout } from '@/ui/form/form-page-layout'
 import { Loading } from '@/ui/loading'
 import { EditReleaseForm } from '@/ui/releases/edit-release-form'
@@ -20,6 +23,14 @@ export default function NewReleasePage() {
 }
 
 async function NewRelease() {
-  const housePublisher = await fetchActiveHousePublisher()
-  return <EditReleaseForm housePublisher={housePublisher} />
+  const [housePublisher, { kind }] = await Promise.all([
+    fetchActiveHousePublisher(),
+    siteIdentity()
+  ])
+  return (
+    <EditReleaseForm
+      housePublisher={housePublisher}
+      siteKind={kind}
+    />
+  )
 }

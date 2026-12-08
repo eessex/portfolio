@@ -2,6 +2,7 @@ import { clsx } from 'clsx'
 import { useId } from 'react'
 
 import type { EventClient } from '@/lib/events/types'
+import type { SiteKind } from '@/lib/projects/site-profile'
 import type { ReleaseClient } from '@/lib/releases/types'
 import { PagePaths } from '@/lib/schemas'
 import type { PageItemClient } from '@/lib/types'
@@ -16,6 +17,7 @@ export function ItemsList({
   isFeatured = false,
   isTextOnly = false,
   items,
+  siteKind,
   title,
   className
 }: {
@@ -23,6 +25,7 @@ export function ItemsList({
   isFeatured?: boolean
   isTextOnly?: boolean
   items: PageItemClient[]
+  siteKind?: SiteKind
   title?: string
   className?: string
 }) {
@@ -46,6 +49,7 @@ export function ItemsList({
             isCategoryVisible={isCategoryVisible}
             isFeatured={isFeatured}
             isTextOnly={isTextOnly}
+            siteKind={siteKind}
           />
         </li>
       ))}
@@ -74,13 +78,15 @@ function ItemGridItem({
   index,
   isCategoryVisible,
   isFeatured,
-  isTextOnly
+  isTextOnly,
+  siteKind
 }: {
   item: PageItemClient
   index: number
   isCategoryVisible?: boolean
   isFeatured?: boolean
   isTextOnly?: boolean
+  siteKind?: SiteKind
 }) {
   const { publishedEditions } = item as ReleaseClient
   const { ticketLink, venue } = item as EventClient
@@ -125,6 +131,7 @@ function ItemGridItem({
           item={item}
           index={index}
           isCategoryVisible={isCategoryVisible}
+          siteKind={siteKind}
         />
       )
   }

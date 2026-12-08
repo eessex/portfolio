@@ -150,6 +150,115 @@ describe('EditProjectForm', () => {
       ).not.toBeInTheDocument()
     })
 
+    describe('dates on a label site', () => {
+      it('hides them for roster types, following the selected type', async () => {
+        renderComponent({
+          project: projectFixtureBand,
+          siteKind: 'label'
+        })
+        // disabled, so a save leaves the stored dates alone
+        expect(screen.getByLabelText(startDateRegex)).toBeDisabled()
+        expect(screen.getByLabelText(endDateRegex)).toBeDisabled()
+        expect(
+          screen.getByLabelText(startDateRegex)
+        ).not.toBeVisible()
+
+        await userEvent.selectOptions(
+          screen.getByLabelText(typeText),
+          'radioShow'
+        )
+        expect(screen.getByLabelText(startDateRegex)).toBeVisible()
+        expect(screen.getByLabelText(startDateRegex)).toBeRequired()
+        expect(screen.getByLabelText(startDateRegex)).toBeEnabled()
+
+        await userEvent.selectOptions(
+          screen.getByLabelText(typeText),
+          'solo'
+        )
+        expect(screen.getByLabelText(startDateRegex)).toBeDisabled()
+      })
+
+      it('keeps typed dates through a type change and back', async () => {
+        renderComponent({ siteKind: 'label' })
+        await userEvent.selectOptions(
+          screen.getByLabelText(typeText),
+          'eventSeries'
+        )
+        fireEvent.change(screen.getByLabelText(startDateRegex), {
+          target: { value: '2020-01-02' }
+        })
+
+        await userEvent.selectOptions(
+          screen.getByLabelText(typeText),
+          'band'
+        )
+        await userEvent.selectOptions(
+          screen.getByLabelText(typeText),
+          'eventSeries'
+        )
+
+        expect(screen.getByLabelText(startDateRegex)).toHaveValue(
+          '2020-01-02'
+        )
+      })
+
+      it('keeps them for the default project, whose type sets the kind', async () => {
+        renderComponent({ isDefaultProject: true, siteKind: 'label' })
+
+        await userEvent.selectOptions(
+          screen.getByLabelText(typeText),
+          'band'
+        )
+        expect(screen.getByLabelText(startDateRegex)).toBeRequired()
+      })
+    })
+
+    it('opens a saved roster artist at /artists', async () => {
+      mockEditProject.mockResolvedValueOnce({
+        ok: true,
+        res: projectFixtureBand
+      } as Awaited<ReturnType<typeof editProject>>)
+      renderComponent({
+        project: projectFixtureBand,
+        siteKind: 'label'
+      })
+
+      fireEvent.submit(submitButton().closest('form')!)
+
+      await waitFor(() =>
+        expect(pushMock).toHaveBeenCalledWith(
+          `/artists/${projectFixtureBand.slug}`
+        )
+      )
+    })
+
+    it('promises no hand-off without a default project', async () => {
+      renderComponent({ project: projectFixtureBand })
+
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Delete project' })
+      )
+
+      expect(screen.getByRole('dialog')).not.toHaveTextContent(
+        /will move/
+      )
+    })
+
+    it('says where a deleted project’s releases go', async () => {
+      renderComponent({
+        project: projectFixtureBand,
+        isHandedOffOnDelete: true
+      })
+
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Delete project' })
+      )
+
+      expect(screen.getByRole('dialog')).toHaveTextContent(
+        /releases and events will move.*unpublish it instead/
+      )
+    })
+
     describe('default label’s publisher', () => {
       async function setUpLabel(title: string) {
         renderComponent({ isDefaultProject: true })

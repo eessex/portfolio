@@ -77,6 +77,13 @@ describe('EditEventForm', () => {
       expect(screen.getByText(/^project/i)).toBeInTheDocument()
     })
 
+    it('calls the project a roster artist on a label site', () => {
+      renderComponent({ siteKind: 'label' })
+
+      expect(screen.getByText(/^roster artist/i)).toBeInTheDocument()
+      expect(screen.queryByText(/^project/i)).not.toBeInTheDocument()
+    })
+
     it('puts the project right after the title, before the dates', () => {
       renderComponent()
 

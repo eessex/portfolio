@@ -5,20 +5,21 @@ import { Suspense } from 'react'
 
 import { EditItemHeader } from '@/app/(item-pages)/admin-header'
 import styles from '@/app/(item-pages)/item-layout.module.scss'
-import { resolvePageItem } from '@/app/(item-pages)/resolve-page-item'
+import {
+  type PageHome,
+  resolvePageItem
+} from '@/app/(item-pages)/resolve-page-item'
 import type { EventClient } from '@/lib/events/types'
 import { ogImage } from '@/lib/images/util'
-import { PROJECT_LABEL } from '@/lib/projects/labels'
-import { isArtistProjectType } from '@/lib/projects/schemas'
+import { ARTIST_LABEL, PROJECT_LABEL } from '@/lib/projects/labels'
 import { siteIdentity } from '@/lib/projects/site-identity'
+import {
+  isRosterProject,
+  type SiteKind
+} from '@/lib/projects/site-profile'
 import type { ProjectClient } from '@/lib/projects/types'
 import type { ReleaseClient } from '@/lib/releases/types'
-import {
-  ABOUT_PATH,
-  ARTISTS_PATH,
-  type PagePath,
-  PagePaths
-} from '@/lib/schemas'
+import { ARTISTS_PATH, type PagePath, PagePaths } from '@/lib/schemas'
 import type {
   PageDataResponse,
   PageItemClient,
@@ -44,6 +45,7 @@ import {
 } from '@/ui/images/images-carousel'
 import {
   FormattedItemDate,
+  isItemDateShown,
   itemDisplayDateFormat
 } from '@/ui/items/item-date'
 import { LinksList } from '@/ui/links/link-list'
@@ -70,6 +72,7 @@ export default async function ItemLayout({
 }) {
   const { project } = item as EventClient
   const { contactInfo } = item as ProjectClient
+  const { kind } = await siteIdentity()
   const images = item.images ?? []
   const embedCodes = item.embedCodes ?? []
 
@@ -97,12 +100,7 @@ export default async function ItemLayout({
       >
         <article>
           <header>
-            {header ?? (
-              <ItemHeader
-                item={item}
-                categoryHref={await itemCategoryHref(item)}
-              />
-            )}
+            {header ?? <ItemHeader item={item} siteKind={kind} />}
           </header>
 
           {item.coverImage && (
@@ -137,10 +135,16 @@ export default async function ItemLayout({
           {project && !project.isDefaultProject && (
             <p>
               <NextLink
-                href={itemUrl(project)}
+                href={itemUrl(project, kind)}
                 className='button-outline button-sm'
               >
-                <b>{PROJECT_LABEL}:</b> {project.title}
+                <b>
+                  {isRosterProject(project.type, kind)
+                    ? ARTIST_LABEL
+                    : PROJECT_LABEL}
+                  :
+                </b>{' '}
+                {project.title}
               </NextLink>
             </p>
           )}
@@ -167,26 +171,21 @@ export default async function ItemLayout({
   )
 }
 
-/**
- * Where a page item's category links: its index, except on a label
- * site, whose projects list at `/artists` (the roster) or on the
- * `/about` carousel (the rest), since `/projects` redirects there.
- */
-async function itemCategoryHref(item: PageItemClient) {
-  if (item.path !== PagePaths.projects) return `/${item.path}`
-  if ((await siteIdentity()).kind !== 'label') return `/${item.path}`
-  return isArtistProjectType((item as ProjectClient).type)
+/** A page item's index; a label's roster artist's is `/artists`. */
+function itemCategoryHref(item: PageItemClient, kind: SiteKind) {
+  return item.path === PagePaths.projects &&
+    isRosterProject((item as ProjectClient).type, kind)
     ? `/${ARTISTS_PATH}`
-    : `/${ABOUT_PATH}`
+    : `/${item.path}`
 }
 
 /** A page item's own header: category, title, date, venue, tickets. */
 function ItemHeader({
   item,
-  categoryHref
+  siteKind
 }: {
   item: PageItemClient
-  categoryHref: string
+  siteKind: SiteKind
 }) {
   const { publishedEditions } = item as ReleaseClient
   const { ticketLink, venue, isUpcoming } = item as EventClient
@@ -207,7 +206,9 @@ function ItemHeader({
   return (
     <>
       <p className='category'>
-        <NextLink href={categoryHref}>{category()}</NextLink>
+        <NextLink href={itemCategoryHref(item, siteKind)}>
+          {category()}
+        </NextLink>
         {!item.isPublished && <DraftBadge />}
       </p>
 
@@ -218,12 +219,14 @@ function ItemHeader({
           publishedEditions={publishedEditions}
         />
       ) : (
-        <p>
-          <FormattedItemDate
-            item={item}
-            timezone={(item as EventClient).venue?.timezone}
-          />
-        </p>
+        isItemDateShown(item, siteKind) && (
+          <p>
+            <FormattedItemDate
+              item={item}
+              timezone={(item as EventClient).venue?.timezone}
+            />
+          </p>
+        )
       )}
 
       {venue && (
@@ -257,13 +260,20 @@ export async function generateItemMetadata(
   fetchById: (
     id: string,
     isIncludingUnpublished: boolean
-  ) => Promise<PageItemClient | undefined>
+  ) => Promise<PageItemClient | undefined>,
+  home?: PageHome<PageItemClient>
 ): Promise<Metadata> {
+  const basePath = home?.basePath ?? pagePath
   const { slug } = await params
-  const { item } = await resolvePageItem(pagePath, slug, fetchById)
+  const { item } = await resolvePageItem(
+    pagePath,
+    slug,
+    fetchById,
+    home
+  )
 
   const description = generateItemDescription(item)
-  const { coverImage, path } = item
+  const { coverImage } = item
   const coverOgImage = coverImage && ogImage(coverImage)
   const images = coverOgImage && [
     {
@@ -274,7 +284,7 @@ export async function generateItemMetadata(
   const openGraph = images ? { images } : undefined
 
   return {
-    title: `${formattedItemType(path)} | ${formattedItemTitle(item)}`,
+    title: `${formattedItemType(basePath)} | ${formattedItemTitle(item)}`,
     description,
     openGraph
   }

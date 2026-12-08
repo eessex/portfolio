@@ -1,3 +1,5 @@
+import { Suspense } from 'react'
+
 import {
   generateItemMetadata,
   generateItemStaticParams
@@ -12,6 +14,7 @@ import { siteIdentity } from '@/lib/projects/site-identity'
 import { aboutExcludedProjectTypes } from '@/lib/projects/site-profile'
 import { PagePaths } from '@/lib/schemas'
 import type { PageItemProps } from '@/lib/types'
+import { Loading } from '@/ui/loading'
 
 export async function generateMetadata({ params }: PageItemProps) {
   return generateItemMetadata(
@@ -33,6 +36,14 @@ export async function generateStaticParams() {
   )
 }
 
-export default async function ProjectPage({ params }: PageItemProps) {
-  return ProjectPageContent({ params, basePath: PagePaths.projects })
+export default function ProjectPage({ params }: PageItemProps) {
+  // the slug is read inside the boundary, so links can preload it
+  return (
+    <Suspense fallback={<Loading />}>
+      <ProjectPageContent
+        params={params}
+        basePath={PagePaths.projects}
+      />
+    </Suspense>
+  )
 }

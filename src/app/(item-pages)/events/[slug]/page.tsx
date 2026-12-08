@@ -1,3 +1,5 @@
+import { Suspense } from 'react'
+
 import ItemLayout, {
   generateItemMetadata,
   generateItemStaticParams
@@ -13,6 +15,7 @@ import { PagePaths } from '@/lib/schemas'
 import type { PageItemProps } from '@/lib/types'
 import { UpcomingEventsList } from '@/ui/events/upcoming-events-list'
 import { formattedItemType } from '@/ui/format/items'
+import { Loading } from '@/ui/loading'
 
 export async function generateMetadata({ params }: PageItemProps) {
   return generateItemMetadata(
@@ -26,7 +29,16 @@ export async function generateStaticParams() {
   return generateItemStaticParams(fetchEventsRaw)
 }
 
-export default async function EventPage({ params }: PageItemProps) {
+export default function EventPage({ params }: PageItemProps) {
+  // the slug is read inside the boundary, so links can preload it
+  return (
+    <Suspense fallback={<Loading />}>
+      <EventPageContent params={params} />
+    </Suspense>
+  )
+}
+
+async function EventPageContent({ params }: PageItemProps) {
   const { slug } = await params
   const { item, isAuthed } = await resolvePageItem(
     PagePaths.events,

@@ -34,6 +34,10 @@ import { formattedEmbedCodeTitle } from '@/ui/embed-codes/embed-code-details'
 import { ItemsTable } from '@/ui/items/items-table/items-table'
 import { resetIsAdminCache } from '@/ui/use-is-admin'
 
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ push: jest.fn() })
+}))
+
 const draftEvent: EventClient = {
   ...eventFixturePast,
   id: '550e8400-e29b-41d4-a716-446655440009',

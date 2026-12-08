@@ -1,5 +1,4 @@
 import clsx from 'clsx'
-import NextLink from 'next/link'
 import React from 'react'
 
 import { MOBILE_CONTENT_SIZE } from '@/lib/images/util'
@@ -10,6 +9,7 @@ import {
   FormattedItemDate,
   isItemDateShown
 } from '@/ui/items/item-date'
+import { ItemLink } from '@/ui/items/item-link'
 import {
   itemCategory,
   ItemCoverImage,
@@ -73,7 +73,7 @@ export function ItemCard({
       )}
     >
       {(item.coverImage || isBadgeOnImage) && !isTextOnly && (
-        <NextLink
+        <ItemLink
           href={linkTarget}
           aria-hidden='true'
           tabIndex={-1}
@@ -99,7 +99,7 @@ export function ItemCard({
             <span className={styles['card-placeholder']} />
           )}
           {isBadgeOnImage && <ItemImageBadge item={item} />}
-        </NextLink>
+        </ItemLink>
       )}
       <div className={styles['card-meta']}>
         {isPathTypeVisible && (
@@ -109,9 +109,9 @@ export function ItemCard({
         )}
 
         <h3 className={styles['card-title']}>
-          <NextLink href={linkTarget}>
+          <ItemLink href={linkTarget}>
             <ItemTitle item={item} isBadgeOnImage={isBadgeOnImage} />
-          </NextLink>
+          </ItemLink>
         </h3>
 
         {category && (

@@ -52,6 +52,14 @@ const params = Promise.resolve({ slug: projectFixtureBand.slug })
 const project = { ...projectFixtureBand, embedCodes: undefined }
 const defaultProject = { ...project, isDefaultProject: true }
 
+/** Runs the content inside a page's loading boundary. */
+async function pageContent(
+  Page: typeof ProjectPage | typeof ArtistPage
+) {
+  const { type: Content, props } = Page({ params }).props.children
+  return Content(props)
+}
+
 beforeEach(() => {
   jest.clearAllMocks()
   mockSiteIdentity.mockResolvedValue({ kind: 'music' })
@@ -67,7 +75,7 @@ describe('ProjectPage', () => {
   it('redirects the default project to /about', async () => {
     mockFetchById.mockResolvedValue(defaultProject)
 
-    await expect(ProjectPage({ params })).rejects.toThrow(
+    await expect(pageContent(ProjectPage)).rejects.toThrow(
       'redirect:/about'
     )
   })
@@ -81,7 +89,7 @@ describe('ProjectPage', () => {
       })
     mockIsAuthed.mockResolvedValue(true)
 
-    await expect(ProjectPage({ params })).rejects.toThrow(
+    await expect(pageContent(ProjectPage)).rejects.toThrow(
       'redirect:/about'
     )
   })
@@ -89,7 +97,7 @@ describe('ProjectPage', () => {
   it('renders any other project', async () => {
     mockFetchById.mockResolvedValue(project)
 
-    await expect(ProjectPage({ params })).resolves.toBeTruthy()
+    await expect(pageContent(ProjectPage)).resolves.toBeTruthy()
   })
 
   describe('unpublished projects', () => {
@@ -107,7 +115,7 @@ describe('ProjectPage', () => {
       mockDraft(draft)
       mockIsAuthed.mockResolvedValue(false)
 
-      await expect(ProjectPage({ params })).rejects.toThrow(
+      await expect(pageContent(ProjectPage)).rejects.toThrow(
         'redirect:/projects'
       )
     })
@@ -116,7 +124,7 @@ describe('ProjectPage', () => {
       mockDraft({ ...defaultProject, isPublished: false })
       mockIsAuthed.mockResolvedValue(false)
 
-      await expect(ProjectPage({ params })).rejects.toThrow(
+      await expect(pageContent(ProjectPage)).rejects.toThrow(
         'redirect:/projects'
       )
     })
@@ -125,7 +133,7 @@ describe('ProjectPage', () => {
       mockDraft(draft)
       mockIsAuthed.mockResolvedValue(true)
 
-      await expect(ProjectPage({ params })).resolves.toBeTruthy()
+      await expect(pageContent(ProjectPage)).resolves.toBeTruthy()
       expect(mockFetchById).toHaveBeenLastCalledWith(draft.id, true)
     })
   })
@@ -145,15 +153,19 @@ describe('artist and project addresses', () => {
     it('shows a roster artist at /artists only', async () => {
       mockFetchById.mockResolvedValue(project)
 
-      await expect(ArtistPage({ params })).resolves.toBeTruthy()
-      await expect(ProjectPage({ params })).rejects.toThrow(artistUrl)
+      await expect(pageContent(ArtistPage)).resolves.toBeTruthy()
+      await expect(pageContent(ProjectPage)).rejects.toThrow(
+        artistUrl
+      )
     })
 
     it('shows any other project at /projects only', async () => {
       mockFetchById.mockResolvedValue(show)
 
-      await expect(ProjectPage({ params })).resolves.toBeTruthy()
-      await expect(ArtistPage({ params })).rejects.toThrow(projectUrl)
+      await expect(pageContent(ProjectPage)).resolves.toBeTruthy()
+      await expect(pageContent(ArtistPage)).rejects.toThrow(
+        projectUrl
+      )
     })
 
     it('sends an old slug to the artist’s page in one redirect', async () => {
@@ -164,10 +176,10 @@ describe('artist and project addresses', () => {
       })
       mockFetchById.mockResolvedValue({ ...project, slug: 'renamed' })
 
-      await expect(ArtistPage({ params })).rejects.toThrow(
+      await expect(pageContent(ArtistPage)).rejects.toThrow(
         'redirect:/artists/renamed'
       )
-      await expect(ProjectPage({ params })).rejects.toThrow(
+      await expect(pageContent(ProjectPage)).rejects.toThrow(
         'redirect:/artists/renamed'
       )
     })
@@ -180,11 +192,11 @@ describe('artist and project addresses', () => {
       })
       mockKnownSiteKind.mockResolvedValue(undefined)
 
-      await expect(ArtistPage({ params })).resolves.toBeTruthy()
-      await expect(ProjectPage({ params })).resolves.toBeTruthy()
+      await expect(pageContent(ArtistPage)).resolves.toBeTruthy()
+      await expect(pageContent(ProjectPage)).resolves.toBeTruthy()
 
       mockFetchById.mockResolvedValue(defaultProject)
-      await expect(ArtistPage({ params })).rejects.toThrow(
+      await expect(pageContent(ArtistPage)).rejects.toThrow(
         'redirect:/about'
       )
     })
@@ -225,8 +237,10 @@ describe('artist and project addresses', () => {
     it('shows every project at /projects', async () => {
       mockFetchById.mockResolvedValue(project)
 
-      await expect(ProjectPage({ params })).resolves.toBeTruthy()
-      await expect(ArtistPage({ params })).rejects.toThrow(projectUrl)
+      await expect(pageContent(ProjectPage)).resolves.toBeTruthy()
+      await expect(pageContent(ArtistPage)).rejects.toThrow(
+        projectUrl
+      )
     })
 
     it('prerenders no artists', async () => {

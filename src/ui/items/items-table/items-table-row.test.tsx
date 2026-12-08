@@ -1,10 +1,27 @@
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 
 import { imageFixture } from '@/lib/images/fixtures'
+import { linkFixture } from '@/lib/links/fixtures'
 import { projectFixtureBand } from '@/lib/projects/fixtures'
 import type { ProjectClient } from '@/lib/projects/types'
-import { PagePaths } from '@/lib/schemas'
+import { EmbeddedItemTypes, PagePaths } from '@/lib/schemas'
 import { ItemsTableRow } from '@/ui/items/items-table/items-table-row'
+import { itemUrl } from '@/ui/routes'
+
+const pushMock = jest.fn()
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ push: pushMock })
+}))
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({
+    prefetch,
+    ...props
+  }: React.ComponentProps<'a'> & { prefetch?: boolean | 'auto' }) => (
+    <a {...props} data-prefetch={String(prefetch)} />
+  )
+}))
 
 function renderRow(item: ProjectClient, isExpanded: boolean) {
   const { container } = render(
@@ -103,5 +120,91 @@ describe('ItemsTableRow', () => {
     expect(row.querySelector('a mark')).toHaveTextContent(
       'Unpublished'
     )
+  })
+
+  describe('navigation', () => {
+    const href = itemUrl(projectFixtureBand)
+
+    beforeEach(() => pushMock.mockClear())
+
+    it('navigates in-app on a row click', () => {
+      fireEvent.click(renderRow(projectFixtureBand, false))
+
+      expect(pushMock).toHaveBeenCalledWith(href)
+    })
+
+    it.each(['metaKey', 'ctrlKey', 'shiftKey'])(
+      'leaves a %s click alone',
+      (modifier) => {
+        fireEvent.click(renderRow(projectFixtureBand, false), {
+          [modifier]: true
+        })
+
+        expect(pushMock).not.toHaveBeenCalled()
+      }
+    )
+
+    it('leaves a click on the title to its link', () => {
+      const row = renderRow(projectFixtureBand, false)
+
+      fireEvent.click(row.querySelector('a')!)
+
+      expect(pushMock).not.toHaveBeenCalled()
+    })
+
+    it.each(['Enter', ' '])('navigates on %j', (key) => {
+      fireEvent.keyDown(renderRow(projectFixtureBand, false), { key })
+
+      expect(pushMock).toHaveBeenCalledWith(href)
+    })
+
+    it('leaves a key pressed on the title to its link', () => {
+      const row = renderRow(projectFixtureBand, false)
+
+      fireEvent.keyDown(row.querySelector('a')!, { key: 'Enter' })
+
+      expect(pushMock).not.toHaveBeenCalled()
+    })
+
+    it('preloads the item once the row is hovered or focused', () => {
+      const hovered = renderRow(projectFixtureBand, false)
+      const titleLink = hovered.querySelector('a')!
+      expect(titleLink).toHaveAttribute('data-prefetch', 'auto')
+
+      fireEvent.mouseEnter(hovered)
+
+      expect(titleLink).toHaveAttribute('data-prefetch', 'true')
+
+      const focused = renderRow(projectFixtureBand, false)
+      fireEvent.focus(focused)
+
+      expect(focused.querySelector('a')).toHaveAttribute(
+        'data-prefetch',
+        'true'
+      )
+    })
+
+    it('opens an embedded item’s edit page for an admin only', () => {
+      function renderLinkRow(isAdmin: boolean) {
+        const { container } = render(
+          <table>
+            <tbody>
+              <ItemsTableRow
+                item={linkFixture}
+                itemType={EmbeddedItemTypes.links}
+                isAdmin={isAdmin}
+              />
+            </tbody>
+          </table>
+        )
+        return container.querySelector('tr')!
+      }
+
+      fireEvent.click(renderLinkRow(false))
+      expect(pushMock).not.toHaveBeenCalled()
+
+      fireEvent.click(renderLinkRow(true))
+      expect(pushMock).toHaveBeenCalledTimes(1)
+    })
   })
 })

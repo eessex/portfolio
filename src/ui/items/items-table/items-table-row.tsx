@@ -1,5 +1,8 @@
+'use client'
+
 import { clsx } from 'clsx'
-import NextLink from 'next/link'
+import { useRouter } from 'next/navigation'
+import { useState } from 'react'
 
 import type { WithCoverImageUrls } from '@/lib/embed-codes/cover-image-url'
 import {
@@ -28,6 +31,7 @@ import {
   FormattedItemDate,
   isItemDateShown
 } from '@/ui/items/item-date'
+import { ItemLink } from '@/ui/items/item-link'
 import {
   itemCategory,
   ItemCoverImage,
@@ -130,6 +134,15 @@ function hasOwnPage(
   return 'path' in item
 }
 
+/** A link or button inside the row, which handles its own events. */
+function isNestedControl(e: React.SyntheticEvent) {
+  return (
+    e.target !== e.currentTarget &&
+    e.target instanceof Element &&
+    e.target.closest('a, button') !== null
+  )
+}
+
 function UsedOnPagesLabel({ item }: { item: EmbeddedItem }) {
   const usedOn = usedOnPages(item)
 
@@ -174,6 +187,9 @@ export function ItemsTableRow({
   /** a label's roster rows link to `/artists/{slug}`, undated */
   siteKind?: SiteKind
 }) {
+  const router = useRouter()
+  const [isIntended, setIsIntended] = useState(false)
+
   if (!item) return null
 
   const {
@@ -231,17 +247,33 @@ export function ItemsTableRow({
         !isImageVisible && styles['no-image']
       )}
       onClick={
-        linkTarget ? () => location.assign(linkTarget) : undefined
+        linkTarget
+          ? (e) => {
+              // a modified click is for the title link (new tab)
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+                return
+              }
+              if (isNestedControl(e)) return
+              router.push(linkTarget)
+            }
+          : undefined
       }
       onKeyDown={
         linkTarget
           ? (e) => {
+              if (e.target !== e.currentTarget) return
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                location.assign(linkTarget)
+                router.push(linkTarget)
               }
             }
           : undefined
+      }
+      onMouseEnter={
+        hasOwnPage(item) ? () => setIsIntended(true) : undefined
+      }
+      onFocus={
+        hasOwnPage(item) ? () => setIsIntended(true) : undefined
       }
       tabIndex={linkTarget ? 0 : undefined}
       role={linkTarget ? 'link' : undefined}
@@ -283,7 +315,7 @@ export function ItemsTableRow({
         )}
       >
         {hasOwnPage(item) ? (
-          <NextLink href={linkTarget!}>
+          <ItemLink href={linkTarget!} isActive={isIntended}>
             {isCategoryVisible && itemCategory(item) && (
               <span className={styles['item-type'] + ' category'}>
                 {itemCategory(item)}
@@ -292,7 +324,7 @@ export function ItemsTableRow({
             <span className={styles['title-text']}>
               <ItemTitle item={item} isBadgeOnImage={isExpanded} />
             </span>
-          </NextLink>
+          </ItemLink>
         ) : (
           <div className={styles['item-title-stack']}>
             <span>{embeddedItemTitle(item, itemType)}</span>

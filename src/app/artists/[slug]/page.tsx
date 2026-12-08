@@ -1,3 +1,5 @@
+import { Suspense } from 'react'
+
 import {
   generateItemMetadata,
   generateItemStaticParams,
@@ -13,6 +15,7 @@ import { artistProjectTypes } from '@/lib/projects/project-types'
 import { siteIdentity } from '@/lib/projects/site-identity'
 import { ARTISTS_PATH, PagePaths } from '@/lib/schemas'
 import type { PageItemProps } from '@/lib/types'
+import { Loading } from '@/ui/loading'
 
 export async function generateMetadata({ params }: PageItemProps) {
   return generateItemMetadata(
@@ -37,6 +40,11 @@ export async function generateStaticParams() {
 }
 
 /** A label site's roster artist; edited at `/projects/{slug}/edit`. */
-export default async function ArtistPage({ params }: PageItemProps) {
-  return ProjectPageContent({ params, basePath: ARTISTS_PATH })
+export default function ArtistPage({ params }: PageItemProps) {
+  // the slug is read inside the boundary, so links can preload it
+  return (
+    <Suspense fallback={<Loading />}>
+      <ProjectPageContent params={params} basePath={ARTISTS_PATH} />
+    </Suspense>
+  )
 }

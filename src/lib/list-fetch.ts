@@ -48,8 +48,8 @@ interface RunListFetchOptions<
   count: (like: string | null) => Promise<Row[]>
   /** the page query, LIMIT `DEFAULT_PAGE_SIZE` */
   list: (params: ListSqlParams) => Promise<Row[]>
-  /** reshapes the parsed page (grouping/sorting) before returning */
-  transform?: (items: z.infer<S>[]) => R
+  /** reshapes the parsed page, given the `count` query's row */
+  transform?: (items: z.infer<S>[], countRow: Row) => R
 }
 
 export async function runListFetch<
@@ -72,10 +72,9 @@ export async function runListFetch<
 }> {
   const like = query ? `%${escapeLike(query)}%` : null
 
-  let totalCount: number
+  let countRow: Row
   try {
-    const counted = await count(like)
-    totalCount = (counted[0]?.count as number) ?? 0
+    countRow = (await count(like))[0] ?? {}
   } catch (cause) {
     throw new Error(
       `Failed to fetch ${itemTypeToLabel(itemType, true, true)} count.`,
@@ -83,6 +82,7 @@ export async function runListFetch<
     )
   }
 
+  const totalCount = (countRow.count as number) ?? 0
   const decoded = decodeCursor(cursor)
 
   try {
@@ -100,7 +100,7 @@ export async function runListFetch<
     )
     return {
       res: transform
-        ? transform(formatted.res)
+        ? transform(formatted.res, countRow)
         : (formatted.res as R),
       nextCursor: formatted.nextCursor,
       totalCount

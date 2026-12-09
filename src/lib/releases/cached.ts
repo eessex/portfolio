@@ -10,18 +10,30 @@ export async function fetchReleases(
   isAuthed = false,
   projectId?: string,
   cursor?: string,
-  query?: string
+  query?: string,
+  publisherId?: string
 ) {
   if (!cursor && !query) {
-    return fetchCachedReleasesFirstPage(isAuthed, projectId)
+    return fetchCachedReleasesFirstPage(
+      isAuthed,
+      projectId,
+      publisherId
+    )
   }
 
-  return fetchReleasesRaw(isAuthed, projectId, cursor, query)
+  return fetchReleasesRaw(
+    isAuthed,
+    projectId,
+    cursor,
+    query,
+    publisherId
+  )
 }
 
 export async function fetchCachedReleasesFirstPage(
   isAuthed: boolean,
-  projectId?: string
+  projectId?: string,
+  publisherId?: string
 ) {
   'use cache'
   cacheTag('releases')
@@ -30,7 +42,8 @@ export async function fetchCachedReleasesFirstPage(
     isAuthed,
     projectId,
     undefined,
-    undefined
+    undefined,
+    publisherId
   )
 }
 

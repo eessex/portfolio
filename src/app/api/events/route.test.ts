@@ -4,6 +4,7 @@ jest.mock('@/lib/events/cached', () => ({ fetchEvents: jest.fn() }))
 
 import { GET } from '@/app/api/events/route'
 import { fetchEvents } from '@/lib/events/cached'
+import { projectFixtureBand } from '@/lib/projects/fixtures'
 import { apiRequest, mockSession } from '@/test/helpers'
 
 const mockFetch = jest.mocked(fetchEvents)
@@ -20,11 +21,25 @@ describe('GET /api/events', () => {
       apiRequest('/api/events', {
         cursor: 'c1',
         query: 'q',
-        projectId: 'p1'
+        projectId: projectFixtureBand.id
       })
     )
 
-    expect(mockFetch).toHaveBeenCalledWith(true, 'p1', 'c1', 'q')
+    expect(mockFetch).toHaveBeenCalledWith(
+      true,
+      projectFixtureBand.id,
+      'c1',
+      'q'
+    )
+  })
+
+  it('rejects a malformed projectId', async () => {
+    const res = await GET(
+      apiRequest('/api/events', { projectId: 'nope' })
+    )
+
+    expect(res.status).toBe(400)
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it('passes missing params as undefined', async () => {

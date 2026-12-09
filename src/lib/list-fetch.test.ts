@@ -47,4 +47,24 @@ describe('runListFetch', () => {
   it('passes null when unfiltered', async () => {
     expect(await likeFor()).toBeNull()
   })
+
+  it('gives transform the count row', async () => {
+    const result = await runListFetch({
+      itemType: 'venues',
+      schema: z.object({ id: z.string(), name: z.string() }),
+      cursorKey: 'name',
+      count: async () => [{ count: 1, type_count: 2 }],
+      list: async () => [{ id: 'a', name: 'A' }],
+      transform: (items, countRow) => ({ items, countRow })
+    })
+
+    expect(result).toEqual({
+      res: {
+        items: [{ id: 'a', name: 'A' }],
+        countRow: { count: 1, type_count: 2 }
+      },
+      nextCursor: null,
+      totalCount: 1
+    })
+  })
 })

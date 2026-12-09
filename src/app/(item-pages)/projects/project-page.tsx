@@ -56,8 +56,16 @@ async function ProjectDetail({
   project: ProjectClient
   isAuthed: boolean
 }) {
-  const [releases, events, hiddenPublisherId] = await Promise.all([
-    fetchCachedReleasesFirstPage(isAuthed, project.id),
+  // an imprint lists what it published
+  const { publisherId } = project
+  const releasesProjectId = publisherId ? undefined : project.id
+
+  const [releases, events, housePublisherId] = await Promise.all([
+    fetchCachedReleasesFirstPage(
+      isAuthed,
+      releasesProjectId,
+      publisherId
+    ),
     fetchCachedEventsFirstPage(isAuthed, project.id),
     activeHousePublisherId()
   ])
@@ -67,8 +75,10 @@ async function ProjectDetail({
       <ItemsTable
         itemType={PagePaths.releases}
         initialItems={releases}
-        projectId={project.id}
-        hiddenPublisherId={hiddenPublisherId}
+        projectId={releasesProjectId}
+        searchParams={{ publisherId }}
+        // the page title already names an imprint
+        hiddenPublisherId={publisherId ?? housePublisherId}
       />
       <ItemsTable
         itemType={PagePaths.events}

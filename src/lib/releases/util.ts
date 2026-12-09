@@ -5,7 +5,8 @@ import type {
 
 export const sortReleasesByCategory = (
   releases: ReleaseClient[],
-  isProject: boolean
+  /** one "Releases" group, whatever the types */
+  isSingleGroup: boolean
 ) => {
   const result: FetchReleasesResult = {
     albums: [],
@@ -18,9 +19,7 @@ export const sortReleasesByCategory = (
     releases: [] // For project pages, pages where there's only a couple releases
   }
 
-  const isMultiType = new Set(releases.map((r) => r.type)).size > 1
-
-  if (isProject && !isMultiType) {
+  if (isSingleGroup) {
     result.releases = [...releases]
     return result
   }

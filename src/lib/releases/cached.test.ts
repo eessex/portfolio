@@ -47,33 +47,48 @@ describe('fetchReleases', () => {
   beforeEach(() => jest.clearAllMocks())
 
   it('serves the first page from the cache', async () => {
-    await fetchReleases(false, 'project-1')
+    await fetchReleases(
+      false,
+      'project-1',
+      undefined,
+      undefined,
+      'publisher-1'
+    )
 
     expect(cacheTag).toHaveBeenCalledWith('releases')
     expect(fetchReleasesRaw).toHaveBeenCalledWith(
       false,
       'project-1',
       undefined,
-      undefined
+      undefined,
+      'publisher-1'
     )
   })
 
   it('fetches later pages and searches uncached', async () => {
     await fetchReleases(true, undefined, 'cursor')
-    await fetchReleases(true, 'project-1', undefined, 'query')
+    await fetchReleases(
+      true,
+      undefined,
+      undefined,
+      'query',
+      'publisher-1'
+    )
 
     expect(cacheTag).not.toHaveBeenCalled()
     expect(fetchReleasesRaw).toHaveBeenCalledWith(
       true,
       undefined,
       'cursor',
+      undefined,
       undefined
     )
     expect(fetchReleasesRaw).toHaveBeenCalledWith(
       true,
-      'project-1',
       undefined,
-      'query'
+      undefined,
+      'query',
+      'publisher-1'
     )
   })
 })

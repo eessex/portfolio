@@ -2,48 +2,43 @@ import type { PublishedEditionClient } from '@/lib/published-editions/schemas/cl
 import type { ReleaseClient } from '@/lib/releases/types'
 import { formattedDateTime } from '@/ui/format/dates'
 
-function combinePublishedEditions(
-  publishedEditions: ReleaseClient['publishedEditions']
-) {
-  const combined: Array<
-    Omit<PublishedEditionClient, 'format'> & {
-      formats?: string[]
-      format?: string
-    }
-  > = []
-  if (!publishedEditions || publishedEditions.length === 0)
-    return combined
+type CombinedEdition = {
+  publisher: PublishedEditionClient['publisher']
+  /** as shown; undefined where dates aren't */
+  date?: string
+  formats: string[]
+}
 
-  publishedEditions.forEach((edition) => {
+/** Joins the formats of editions that would otherwise read the same. */
+function combinePublishedEditions(
+  publishedEditions: PublishedEditionClient[],
+  isDateShown: boolean
+) {
+  const combined: CombinedEdition[] = []
+
+  publishedEditions.forEach(({ format, publisher, publishDate }) => {
+    const date = isDateShown
+      ? formattedDateTime(publishDate, 'xxs')
+      : undefined
     const existing = combined.find(
       (item) =>
-        item.publisher?.id === edition.publisher?.id &&
-        new Date(item.publishDate).toISOString().substring(0, 10) ===
-          new Date(edition.publishDate).toISOString().substring(0, 10)
+        item.publisher?.id === publisher?.id && item.date === date
     )
     if (!existing) {
-      combined.push({
-        ...edition,
-        formats: [edition.format]
-      })
-    } else {
-      existing.formats = existing.formats || []
-      existing.formats.push(edition.format)
+      combined.push({ publisher, date, formats: [format] })
+    } else if (!existing.formats.includes(format)) {
+      existing.formats.push(format)
     }
   })
 
-  // Format the formats array into a grammatical list, e.g., "LP, Cassette & Digital"
-  combined.forEach((item) => {
-    if (item.formats?.length === 1) {
-      item.format = item.formats[0]
-    } else if (item.formats?.length === 2) {
-      item.format = `${item.formats[0]} & ${item.formats[1]}`
-    } else {
-      item.format = `${item.formats?.slice(0, -1).join(', ')} & ${item.formats?.[item.formats.length - 1]}`
-    }
-    delete item.formats
-  })
   return combined
+}
+
+/** e.g. "LP, Cassette & Digital" */
+function joinFormats(formats: string[]) {
+  return formats.length > 1
+    ? `${formats.slice(0, -1).join(', ')} & ${formats.at(-1)}`
+    : formats[0]
 }
 
 export function PublishedEditionsCombined({
@@ -53,14 +48,18 @@ export function PublishedEditionsCombined({
 }: {
   publishedEditions: ReleaseClient['publishedEditions']
   format?: 'sm' | 'lg'
-  /**
-   * Leaves out this publisher's name (a label site's house publisher,
-   * which the site title already names), keeping format and date
-   */
+  /** omitted when it's the release's only publisher */
   hiddenPublisherId?: string
 }) {
   if (!publishedEditions || publishedEditions.length === 0)
     return null
+
+  const isPublisherHidden =
+    !!hiddenPublisherId &&
+    publishedEditions.every(
+      ({ publisher }) =>
+        !publisher || publisher.id === hiddenPublisherId
+    )
 
   return (
     <div>
@@ -68,26 +67,20 @@ export function PublishedEditionsCombined({
         <h4 className='visually-hidden'>Published by:</h4>
       )}
       <ul>
-        {combinePublishedEditions(publishedEditions).map(
-          (edition, id) => (
-            <li
-              key={`${edition.publisher?.id}-${edition.publishDate}-${id}`}
-            >
-              {[
-                edition.format,
-                hiddenPublisherId &&
-                edition.publisher?.id === hiddenPublisherId
-                  ? undefined
-                  : edition.publisher?.name,
-                format === 'lg'
-                  ? formattedDateTime(edition.publishDate, 'xxs')
-                  : undefined
-              ]
-                .filter(Boolean)
-                .join(', ')}
-            </li>
-          )
-        )}
+        {combinePublishedEditions(
+          publishedEditions,
+          format === 'lg'
+        ).map(({ publisher, date, formats }) => (
+          <li key={`${publisher?.id}-${date}`}>
+            {[
+              joinFormats(formats),
+              isPublisherHidden ? undefined : publisher?.name,
+              date
+            ]
+              .filter(Boolean)
+              .join(', ')}
+          </li>
+        ))}
       </ul>
     </div>
   )

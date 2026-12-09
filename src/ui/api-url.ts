@@ -6,6 +6,8 @@ import type { ProjectsOrderBy } from '@/lib/projects/schemas'
 export type SearchParams = {
   /** Scope fetches to a parent project (e.g. on project pages) */
   projectId?: string
+  /** Restrict releases to a publisher's (an imprint's project page) */
+  publisherId?: string
   /** Restrict images to a type, e.g. 'press' for the press-photo pickers */
   type?: string
   /** Restrict links to press (`true`) or non-press (`false`) links */

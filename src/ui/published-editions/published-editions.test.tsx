@@ -45,7 +45,19 @@ describe('PublishedEditionsCombined', () => {
     ])
   })
 
-  it('leaves out the hidden publisher’s name, keeping a co-release’s', () => {
+  it('leaves out the hidden publisher’s name when it’s the only one', () => {
+    render(
+      <PublishedEditionsCombined
+        publishedEditions={[houseLp, houseDigital]}
+        format='sm'
+        hiddenPublisherId={publisherFixtureAlpha.id}
+      />
+    )
+
+    expect(items()).toEqual(['LP & Digital'])
+  })
+
+  it('names every publisher of a co-release, the hidden one included', () => {
     render(
       <PublishedEditionsCombined
         publishedEditions={[houseLp, houseDigital, coRelease]}
@@ -55,9 +67,51 @@ describe('PublishedEditionsCombined', () => {
     )
 
     expect(items()).toEqual([
-      'LP & Digital',
+      `LP & Digital, ${publisherFixtureAlpha.name}`,
       `Cassette, ${publisherFixtureBeta.name}`
     ])
+  })
+
+  describe('editions published on different days', () => {
+    const lp = {
+      ...houseLp,
+      publishDate: new Date('2024-06-18')
+    }
+    const cassette = {
+      ...houseLp,
+      format: 'Cassette',
+      publishDate: new Date('2024-06-19')
+    } as PublishedEditionClient
+    const reissue = {
+      ...houseDigital,
+      publishDate: new Date('2025-01-01')
+    }
+    const { name } = publisherFixtureAlpha
+
+    it('joins their formats in lists, which show no date', () => {
+      const repress = { ...lp, publishDate: new Date('2025-01-01') }
+      render(
+        <PublishedEditionsCombined
+          publishedEditions={[lp, cassette, reissue, repress]}
+          format='sm'
+        />
+      )
+
+      expect(items()).toEqual([`LP, Cassette & Digital, ${name}`])
+    })
+
+    it('joins only those of the same year where the year shows', () => {
+      render(
+        <PublishedEditionsCombined
+          publishedEditions={[lp, cassette, reissue]}
+        />
+      )
+
+      expect(items()).toEqual([
+        `LP & Cassette, ${name}, 2024`,
+        `Digital, ${name}, 2025`
+      ])
+    })
   })
 
   it('keeps the date without a stray comma in the long format', () => {

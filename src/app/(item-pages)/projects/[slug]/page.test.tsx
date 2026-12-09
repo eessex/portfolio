@@ -18,11 +18,21 @@ jest.mock('@/lib/projects/site-identity', () => ({
 jest.mock('@/lib/projects/data', () => ({
   fetchProjectsRaw: jest.fn()
 }))
+jest.mock('@/app/(item-pages)/item-layout', () => ({
+  ...jest.requireActual('@/app/(item-pages)/item-layout'),
+  __esModule: true,
+  default: ({ children }: { children: React.ReactNode }) => children
+}))
+jest.mock('@/ui/items/items-table/items-table', () => ({
+  ItemsTable: jest.fn(() => null)
+}))
 jest.mock('next/navigation', () => ({
   redirect: jest.fn((url: string) => {
     throw new Error(`redirect:${url}`)
   })
 }))
+
+import { render } from '@testing-library/react'
 
 import ProjectPage, {
   generateStaticParams as generateProjectParams
@@ -32,14 +42,22 @@ import ArtistPage, {
   generateStaticParams as generateArtistParams
 } from '@/app/artists/[slug]/page'
 import { isAuthed } from '@/lib/auth/guard'
+import { fetchCachedEventsFirstPage } from '@/lib/events/cached'
 import { fetchCachedProjectById } from '@/lib/projects/cached'
 import { fetchProjectsRaw } from '@/lib/projects/data'
 import { projectFixtureBand } from '@/lib/projects/fixtures'
 import {
+  activeHousePublisherId,
   knownSiteKind,
   siteIdentity
 } from '@/lib/projects/site-identity'
+import {
+  publisherFixtureAlpha,
+  publisherFixtureBeta
+} from '@/lib/publishers/fixtures'
+import { fetchCachedReleasesFirstPage } from '@/lib/releases/cached'
 import { resolveSlug } from '@/lib/slug/data'
+import { ItemsTable } from '@/ui/items/items-table/items-table'
 
 const mockResolveSlug = jest.mocked(resolveSlug)
 const mockFetchById = jest.mocked(fetchCachedProjectById)
@@ -137,6 +155,76 @@ describe('ProjectPage', () => {
       expect(mockFetchById).toHaveBeenLastCalledWith(draft.id, true)
     })
   })
+})
+
+describe('project releases', () => {
+  beforeEach(() => {
+    jest
+      .mocked(activeHousePublisherId)
+      .mockResolvedValue(publisherFixtureBeta.id)
+  })
+
+  /** Renders the page's tables and returns each one's props. */
+  async function tables() {
+    const { type: ProjectDetail, props } =
+      await pageContent(ProjectPage)
+    render(await ProjectDetail(props))
+    return (ItemsTable as jest.Mock).mock.calls.map(
+      ([table]) => table
+    )
+  }
+
+  it('lists an imprint’s releases by publisher and its events by project', async () => {
+    const imprint = {
+      ...project,
+      type: 'recordLabel' as const,
+      publisherId: publisherFixtureAlpha.id
+    }
+    mockFetchById.mockResolvedValue(imprint)
+
+    const [releases, events] = await tables()
+
+    expect(fetchCachedReleasesFirstPage).toHaveBeenCalledWith(
+      false,
+      undefined,
+      imprint.publisherId
+    )
+    expect(releases).toMatchObject({
+      itemType: 'releases',
+      projectId: undefined,
+      searchParams: { publisherId: imprint.publisherId },
+      // its own name, not the house publisher's
+      hiddenPublisherId: imprint.publisherId
+    })
+    expect(fetchCachedEventsFirstPage).toHaveBeenCalledWith(
+      false,
+      imprint.id
+    )
+    expect(events).toMatchObject({
+      itemType: 'events',
+      projectId: imprint.id
+    })
+  })
+
+  it.each(['recordLabel', 'band'] as const)(
+    'lists a %s without a publisher by project',
+    async (type) => {
+      mockFetchById.mockResolvedValue({ ...project, type })
+
+      const [releases] = await tables()
+
+      expect(fetchCachedReleasesFirstPage).toHaveBeenCalledWith(
+        false,
+        project.id,
+        undefined
+      )
+      expect(releases).toMatchObject({
+        projectId: project.id,
+        searchParams: { publisherId: undefined },
+        hiddenPublisherId: publisherFixtureBeta.id
+      })
+    }
+  )
 })
 
 describe('artist and project addresses', () => {

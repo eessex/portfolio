@@ -99,7 +99,9 @@ export async function fetchReleasesRaw(
   isAuthed: boolean = false,
   projectId?: string,
   cursor?: string,
-  query?: string
+  query?: string,
+  /** Only releases with an edition by this publisher (an imprint) */
+  publisherId?: string
 ): Promise<
   PageItemResponseWithCursor<ReleaseClient, FetchReleasesResult>
 > {
@@ -109,14 +111,29 @@ export async function fetchReleasesRaw(
     itemType: path,
     schema: releaseClientSchema,
     cursorKey: 'releaseDate',
-    transform: (releases) =>
-      sortReleasesByCategory(releases, !!projectId),
+    // types of the whole list, so every page groups alike
+    transform: (releases, { type_count }) =>
+      sortReleasesByCategory(
+        releases,
+        !!(projectId || publisherId) && (type_count as number) <= 1
+      ),
     count: (like) => sql`
-      SELECT COUNT(*)::int AS count
+      SELECT
+        COUNT(*)::int AS count,
+        COUNT(DISTINCT r.type)::int AS type_count
       FROM releases AS r
       LEFT JOIN projects p ON r.project_id = p.id
       WHERE
         (${projectId}::uuid IS NULL OR r.project_id = ${projectId}::uuid)
+        AND (
+          ${publisherId}::uuid IS NULL
+          OR EXISTS (
+            SELECT 1
+            FROM published_editions pe
+            WHERE pe.release_id = r.id
+              AND pe.publisher_id = ${publisherId}::uuid
+          )
+        )
         AND (${isAuthed}::boolean OR r.is_published = true)
         AND (
           ${like}::text IS NULL
@@ -142,6 +159,8 @@ export async function fetchReleasesRaw(
       return sql`
         SELECT
           r.*,
+          -- replaces r.release_date
+          listed.release_date,
           COALESCE(r.artist, p.title) AS display_artist,
           build_cover_image_json(r.cover_image_id, r.image_ids) AS cover_image,
           has_embed_code_type(r.embed_code_ids, ${EmbedCodeTypes.video}) AS has_video,
@@ -153,8 +172,29 @@ export async function fetchReleasesRaw(
           ) AS published_editions
         FROM releases AS r
         LEFT JOIN projects p ON r.project_id = p.id
+        -- a publisher's list goes by its own earliest edition
+        CROSS JOIN LATERAL (
+          SELECT COALESCE(
+            (
+              SELECT MIN(pe.publish_date)
+              FROM published_editions pe
+              WHERE pe.release_id = r.id
+                AND pe.publisher_id = ${publisherId}::uuid
+            ),
+            r.release_date
+          ) AS release_date
+        ) AS listed
         WHERE
           (${projectId}::uuid IS NULL OR r.project_id = ${projectId}::uuid)
+          AND (
+            ${publisherId}::uuid IS NULL
+            OR EXISTS (
+              SELECT 1
+              FROM published_editions pe
+              WHERE pe.release_id = r.id
+                AND pe.publisher_id = ${publisherId}::uuid
+            )
+          )
           AND (${isAuthed}::boolean OR r.is_published = true)
           AND (
             ${like}::text IS NULL
@@ -178,11 +218,11 @@ export async function fetchReleasesRaw(
           AND (
             ${cursorReleaseDate}::timestamptz IS NULL
             OR (
-              r.release_date < ${cursorReleaseDate}::timestamptz
-              OR (r.release_date = ${cursorReleaseDate}::timestamptz AND r.id > ${cursorId}::uuid)
+              listed.release_date < ${cursorReleaseDate}::timestamptz
+              OR (listed.release_date = ${cursorReleaseDate}::timestamptz AND r.id > ${cursorId}::uuid)
             )
           )
-        ORDER BY r.release_date DESC, r.id ASC
+        ORDER BY listed.release_date DESC, r.id ASC
         LIMIT ${DEFAULT_PAGE_SIZE};
       `
     }

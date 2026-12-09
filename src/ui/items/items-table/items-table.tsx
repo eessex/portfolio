@@ -82,7 +82,7 @@ export function ItemsTable<
   projectId?: string
   /** Extra params forwarded to every API fetch, so pages match the first */
   searchParams?: SearchParams
-  /** release rows leave out this publisher's name (the house publisher) */
+  /** omitted from release rows where it's the only publisher */
   hiddenPublisherId?: string
   /** where project rows link and whether they're dated (`/artists`) */
   siteKind?: SiteKind

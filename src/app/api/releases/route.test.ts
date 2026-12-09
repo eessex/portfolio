@@ -5,6 +5,8 @@ jest.mock('@/lib/releases/cached', () => ({
 }))
 
 import { GET } from '@/app/api/releases/route'
+import { projectFixtureBand } from '@/lib/projects/fixtures'
+import { publisherFixtureAlpha } from '@/lib/publishers/fixtures'
 import { fetchReleases } from '@/lib/releases/cached'
 import { apiRequest, mockSession } from '@/test/helpers'
 
@@ -17,23 +19,43 @@ describe('GET /api/releases', () => {
     mockFetch.mockResolvedValue(page as never)
   })
 
-  it('passes isAuthed, projectId, cursor and query in order', async () => {
+  it('passes isAuthed, projectId, cursor, query and publisherId in order', async () => {
     await GET(
       apiRequest('/api/releases', {
         cursor: 'c1',
         query: 'q',
-        projectId: 'p1'
+        projectId: projectFixtureBand.id,
+        publisherId: publisherFixtureAlpha.id
       })
     )
 
-    expect(mockFetch).toHaveBeenCalledWith(true, 'p1', 'c1', 'q')
+    expect(mockFetch).toHaveBeenCalledWith(
+      true,
+      projectFixtureBand.id,
+      'c1',
+      'q',
+      publisherFixtureAlpha.id
+    )
   })
+
+  it.each(['projectId', 'publisherId'])(
+    'rejects a malformed %s',
+    async (name) => {
+      const res = await GET(
+        apiRequest('/api/releases', { [name]: 'nope' })
+      )
+
+      expect(res.status).toBe(400)
+      expect(mockFetch).not.toHaveBeenCalled()
+    }
+  )
 
   it('passes missing params as undefined', async () => {
     await GET(apiRequest('/api/releases'))
 
     expect(mockFetch).toHaveBeenCalledWith(
       true,
+      undefined,
       undefined,
       undefined,
       undefined
@@ -45,12 +67,14 @@ describe('GET /api/releases', () => {
       apiRequest('/api/releases', {
         cursor: '',
         query: '',
-        projectId: ''
+        projectId: '',
+        publisherId: ''
       })
     )
 
     expect(mockFetch).toHaveBeenCalledWith(
       true,
+      undefined,
       undefined,
       undefined,
       undefined
@@ -63,6 +87,7 @@ describe('GET /api/releases', () => {
 
     expect(mockFetch).toHaveBeenCalledWith(
       false,
+      undefined,
       undefined,
       undefined,
       undefined

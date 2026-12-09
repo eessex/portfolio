@@ -79,6 +79,78 @@ describe('fetchReleasesRaw', () => {
     expect(mockSql).toHaveBeenCalledTimes(2)
   })
 
+  it('filters by edition publisher in both queries', async () => {
+    mockSql
+      .mockResolvedValueOnce([{ count: 1, type_count: 1 }])
+      .mockResolvedValueOnce([releaseFixtureAlbum])
+
+    const { res } = await Releases.fetchReleasesRaw(
+      false,
+      undefined,
+      undefined,
+      undefined,
+      'publisher-1'
+    )
+
+    expect(mockSql).toHaveBeenCalledTimes(2)
+    for (const [strings, ...params] of mockSql.mock.calls) {
+      const text = (strings as unknown as string[]).join('?')
+      expect(text).toContain('pe.publisher_id = ?::uuid')
+      expect(params).toContain('publisher-1')
+    }
+    // one type: a single "Releases" group, as on a project page
+    expect(res.releases).toEqual([releaseFixtureAlbum])
+  })
+
+  it.each([
+    ['project', 'project-1', undefined],
+    ['publisher', undefined, 'publisher-1']
+  ])(
+    'groups a one-type page of a multi-type %s list by type',
+    async (_, projectId, publisherId) => {
+      mockSql
+        .mockResolvedValueOnce([{ count: 30, type_count: 2 }])
+        .mockResolvedValueOnce([releaseFixtureAlbum])
+
+      const { res } = await Releases.fetchReleasesRaw(
+        false,
+        projectId,
+        undefined,
+        undefined,
+        publisherId
+      )
+
+      expect(res.albums).toEqual([releaseFixtureAlbum])
+      expect(res.releases).toEqual([])
+    }
+  )
+
+  it("dates and orders a publisher's list by its own editions", async () => {
+    mockSql
+      .mockResolvedValueOnce([{ count: 1, type_count: 1 }])
+      .mockResolvedValueOnce([releaseFixtureAlbum])
+
+    await Releases.fetchReleasesRaw(
+      false,
+      undefined,
+      undefined,
+      undefined,
+      'publisher-1'
+    )
+
+    const text = (
+      mockSql.mock.calls[1][0] as unknown as string[]
+    ).join('?')
+    expect(text).toContain('MIN(pe.publish_date)')
+    expect(text).toContain('listed.release_date < ?::timestamptz')
+    expect(text).toContain('listed.release_date = ?::timestamptz')
+    expect(text).toContain('ORDER BY listed.release_date DESC')
+    // after r.*, so it replaces the release's own date
+    expect(text.indexOf('listed.release_date,')).toBeGreaterThan(
+      text.indexOf('r.*')
+    )
+  })
+
   it('handles DB errors', async () => {
     mockSql.mockResolvedValueOnce([{ count: 2 }])
     mockSql.mockRejectedValue(new Error('db failed'))

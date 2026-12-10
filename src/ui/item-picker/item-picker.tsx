@@ -34,6 +34,7 @@ import { Combobox } from '@/ui/combobox/combobox'
 import { SortableList } from '@/ui/drag-and-drop/sortable-list'
 import { FieldErrorList } from '@/ui/form/field-error-list'
 import type { FileRejectStage } from '@/ui/form/file-input-image'
+import { firstField, focusFirstField } from '@/ui/form/first-field'
 import { InputLabel } from '@/ui/form/input-label'
 import { DraftChip } from '@/ui/item-picker/draft-chip'
 import {
@@ -48,11 +49,14 @@ import {
   type ItemPickerEntry
 } from '@/ui/item-picker/item-picker-entry'
 import { useNamePrefix } from '@/ui/item-picker/name-prefix'
+import { useAutoCreate } from '@/ui/item-picker/use-auto-create'
 import {
   type FieldErrors,
   useEntryValidation
 } from '@/ui/item-picker/use-entry-validation'
+import { useFileDrafts } from '@/ui/item-picker/use-file-drafts'
 import { useItemPickerEntries } from '@/ui/item-picker/use-item-picker-entries'
+import { usePendingFocus } from '@/ui/item-picker/use-pending-focus'
 import type { ResultsResponse } from '@/ui/use-results-list'
 
 /** Named args passed to a picker's `renderEditItemForm` callback. */
@@ -97,13 +101,6 @@ export type NewItemSummaryActions = {
   onRemove: () => void
   removeLabel: string
 }
-
-type FocusTarget =
-  | { kind: 'edit'; id: string }
-  | { kind: 'create'; tempId: string }
-  | { kind: 'combobox' }
-  /** a change made for the user (an auto-created chip): focus stays put */
-  | { kind: 'none' }
 
 type ItemPickerSharedProps<
   TEmbeddedItem extends EmbeddedItem,
@@ -394,9 +391,7 @@ export function ItemPicker<
       const fieldset = getFieldset(tempId)
       ;(
         fieldset?.querySelector<HTMLElement>('progress') ??
-        fieldset?.querySelector<HTMLElement>(
-          'input:not([type="hidden"]), select, textarea'
-        )
+        firstField(fieldset)
       )?.focus()
     },
     validation: {
@@ -406,81 +401,24 @@ export function ItemPicker<
       hasEntryContent
     }
   })
-  // Where to move focus once the next `entries` change commits — the
-  // control that triggered it (Save, Cancel, the search toggle) is
-  // usually unmounted or hidden by that change.
-  const pendingFocus = useRef<FocusTarget | null>(null)
-  // Edit buttons by `entryId`: a saved chip's (after Save) or an
-  // existing row's (after Cancel).
-  const editButtons = useRef(new Map<string, HTMLButtonElement>())
   // The picker's root, so the combobox can refocus.
   const rootRef = useRef<HTMLDivElement>(null)
-  // A create-from-query draft to save once its fieldset has mounted.
-  const autoSaveId = useRef<string | null>(null)
-  // Drafts from a multi-file pick, likewise saved once mounted.
-  const fileDraftIds = useRef(new Set<string>())
-  // Refused files' messages, until the next pick or editor.
-  const [fileErrors, setFileErrors] = useState<string[]>([])
-  // The entry a multi-file pick went into, until edited or closed.
-  const pickSourceId = useRef<string | null>(null)
-  // The chip `autoCreateQuery` made (and the text it was made from),
-  // while it may still follow; `isAutoCreateDismissed` once it's gone.
-  const autoCreated = useRef<{
-    tempId: string
-    query: string
-  } | null>(null)
-  const isAutoCreateDismissed = useRef(false)
-  // Entry count as of the last commit, so the focus effect can detect a
-  // single-item picker emptying (1 → 0).
-  const prevEntryCount = useRef(entries.length)
 
   const itemLabel = label || itemTypeToLabel(itemType, true)
   const newLabel = `New ${itemName}`
   const saveLabel = `Save ${itemName}`
   const removeLabel = `Remove ${itemName}`
 
-  function setEditButtonRef(
-    id: string,
-    el: HTMLButtonElement | null
-  ) {
-    if (el) editButtons.current.set(id, el)
-    else editButtons.current.delete(id)
-  }
-
-  // Resolve `pendingFocus` after the change that requested it commits,
-  // so keyboard/screen-reader users aren't dropped on <body>. With
-  // nothing pending, a single-item picker emptying (1 → 0) means its
-  // open form was abandoned or its chip removed — the control that did
-  // it unmounted, so fall back to the reappearing search input. Guarded
-  // on the transition so an initially-empty picker doesn't grab focus
-  // on mount.
-  useEffect(() => {
-    const isPrevNonEmpty = prevEntryCount.current > 0
-    prevEntryCount.current = entries.length
-    const target = pendingFocus.current
-    // set by a child's effect in this commit: mounts in the next
-    if (target?.kind === 'create' && !getFieldset(target.tempId))
-      return
-    pendingFocus.current = null
-
-    if (target?.kind === 'none') return
-    if (target?.kind === 'edit') {
-      editButtons.current.get(target.id)?.focus()
-    } else if (target?.kind === 'create') {
-      getFieldset(target.tempId)
-        ?.querySelector<HTMLElement>(
-          'input:not([type="hidden"]), select, textarea'
-        )
-        ?.focus()
-    } else if (
-      target?.kind === 'combobox' ||
-      (!isMulti && isPrevNonEmpty && entries.length === 0)
-    ) {
-      rootRef.current
-        ?.querySelector<HTMLElement>('[role="combobox"]')
-        ?.focus()
-    }
-  }, [entries, getFieldset, isMulti])
+  // before `useAutoCreate` and `useFileDrafts`: its effect must be the
+  // first watching `entries`, so a request a later one makes in the
+  // same commit waits for the next (guarded by the "collapses straight
+  // to a chip" test)
+  const { requestFocus, setEditButtonRef } = usePendingFocus({
+    entries,
+    getFieldset,
+    isMulti: !!isMulti,
+    rootRef
+  })
 
   // the id input is hidden, so the browser can't validate it: flag the
   // search box instead, so Save stops and focuses here like a native field
@@ -556,110 +494,39 @@ export function ItemPicker<
     }
   }, [isCreateFormAlwaysOpen, isDraftOpen, isBelowMax])
 
-  // saveDraft reads the fieldset, so it waits for the draft's commit
-  useEffect(() => {
-    const tempId = autoSaveId.current
-    if (!tempId) return
-    const entry = entries.find(
-      (s): s is Draft<TEmbeddedItem, TPage> =>
-        s.kind !== 'existing' && s.tempId === tempId
-    )
-    if (!entry) return
-    autoSaveId.current = null
-    const isAuto = autoCreated.current?.tempId === tempId
-    if (saveDraft(entry, entryIndex(entry))) {
-      pendingFocus.current = isAuto
-        ? { kind: 'none' }
-        : { kind: 'edit', id: entryId(entry) }
-    } else if (isAuto) {
-      // leave the editor open, without taking focus
-      autoCreated.current = null
-    } else {
-      // invalid: leave the editor open on its first field
-      getFieldset(tempId)
-        ?.querySelector<HTMLElement>(
-          'input:not([type="hidden"]), select, textarea'
-        )
-        ?.focus()
-    }
-  }, [entries, entryIndex, getFieldset, saveDraft])
-
-  // collapse each to its chip; its upload carries on hidden
-  useEffect(() => {
-    for (const tempId of fileDraftIds.current) {
-      const entry = entries.find(
-        (
-          s
-        ): s is Extract<
-          Draft<TEmbeddedItem, TPage>,
-          { kind: 'new' }
-        > => s.kind === 'new' && s.tempId === tempId
-      )
-      if (!entry) continue
-      fileDraftIds.current.delete(tempId)
-      if (saveDraft(entry, entryIndex(entry))) continue
-      // never shown, so it can't stay open
-      removeEntry(entry)
-      setFileErrors((current) => [
-        ...current,
-        `"${entry.file?.name}" couldn't be added. Choose it again.`
-      ])
-    }
-  }, [entries, entryIndex, saveDraft, removeEntry])
-
-  // `autoCreateQuery`: create the chip while empty, then follow the text
-  const isAutoCreateUsed =
-    !isMulti && !!isCreatedFromQuery && isSearchFirst
-  const syncAutoCreate = useEffectEvent((text: string) => {
-    if (!isAutoCreateUsed || isAutoCreateDismissed.current) return
-
-    function create(query: string) {
-      const tempId = addNew(query)
-      autoSaveId.current = tempId
-      autoCreated.current = { tempId, query }
-      pendingFocus.current = { kind: 'none' }
-    }
-
-    const auto = autoCreated.current
-    if (!auto) {
-      if (entries.length) {
-        // a saved or picked entry: removing it must stay removed
-        isAutoCreateDismissed.current = true
-      } else if (text) {
-        create(text)
-      }
-      return
-    }
-    const entry = entries.find(
-      (s) => s.kind === 'new' && s.tempId === auto.tempId
-    )
-    if (!entry || entry.kind !== 'new') {
-      // removed, or replaced by a pick: never recreate
-      autoCreated.current = null
-      isAutoCreateDismissed.current = true
-      return
-    }
-    // not saved yet: its auto-save is still landing
-    if (!entry.summaryData) return
-    if (!entry.isSaved || entry.isTouched) {
-      // reopened or edited: the user's now
-      autoCreated.current = null
-      isAutoCreateDismissed.current = true
-      return
-    }
-    if (text === auto.query) return
-    if (text) {
-      // a single picker's new entry replaces the old one
-      create(text)
-    } else {
-      autoCreated.current = null
-      pendingFocus.current = { kind: 'none' }
-      removeEntry(entry)
-    }
+  const { saveOnMount } = useAutoCreate<TEmbeddedItem, TPage>({
+    isAutoCreateUsed:
+      !isMulti && !!isCreatedFromQuery && isSearchFirst,
+    autoCreateQuery,
+    picker: { entries, entryIndex, saveDraft, addNew, removeEntry },
+    getFieldset,
+    requestFocus
   })
-  useEffect(() => {
-    syncAutoCreate((autoCreateQuery ?? '').trim())
-  }, [autoCreateQuery, entries])
+
+  const {
+    fileErrors,
+    endFilePick,
+    reopenDraft,
+    handleAddFiles,
+    handleFileReject,
+    reopenInvalidDraft,
+    handleChangeCapture
+  } = useFileDrafts<TEmbeddedItem, TPage>({
+    picker: {
+      entries,
+      entryIndex,
+      openDraft,
+      stableDrafts,
+      saveDraft,
+      editDraft,
+      addNew,
+      addFileDrafts,
+      removeEntry
+    },
+    validation: { hasEntryContent, hasFileDetails, getFieldset },
+    rootRef,
+    requestFocus
+  })
 
   // save the open editor before parent submit so it's sorted;
   // block if invalid, skip if busy
@@ -714,10 +581,11 @@ export function ItemPicker<
     const closed = closeDraft(openDraft)
     if (!closed) return false
     endFilePick()
-    pendingFocus.current =
+    requestFocus(
       closed === 'saved'
         ? { kind: 'edit', id: entryId(openDraft) }
         : { kind: 'combobox' }
+    )
     return true
   }
 
@@ -753,11 +621,7 @@ export function ItemPicker<
       !entry.isTouched &&
       !hasEntryContent(entry.tempId)
     ) {
-      getFieldset(entry.tempId)
-        ?.querySelector<HTMLElement>(
-          'input:not([type="hidden"]), select, textarea'
-        )
-        ?.focus()
+      focusFirstField(getFieldset(entry.tempId))
       return
     }
     if (!saveDraft(entry, submitIndex)) return
@@ -770,9 +634,9 @@ export function ItemPicker<
       !isSearchHidden &&
       (entry.kind === 'new' || mode === 'create')
     ) {
-      pendingFocus.current = { kind: 'create', tempId: addNew() }
+      requestFocus({ kind: 'create', tempId: addNew() })
     } else {
-      pendingFocus.current = { kind: 'edit', id: entryId(entry) }
+      requestFocus({ kind: 'edit', id: entryId(entry) })
     }
   }
 
@@ -786,11 +650,11 @@ export function ItemPicker<
     endFilePick()
     if (!isMulti || isSearchHidden) {
       // The reverted row replaces the editor; focus its Edit button.
-      pendingFocus.current = { kind: 'edit', id: entry.item.id }
+      requestFocus({ kind: 'edit', id: entry.item.id })
     } else if (mode === 'create') {
-      pendingFocus.current = { kind: 'create', tempId: addNew() }
+      requestFocus({ kind: 'create', tempId: addNew() })
     } else {
-      pendingFocus.current = { kind: 'combobox' }
+      requestFocus({ kind: 'combobox' })
     }
   }
 
@@ -801,101 +665,13 @@ export function ItemPicker<
     replaceDraftWithExisting(entry, item)
     // the draft's form unmounts without reporting
     setIsMainFieldReady(false)
-    pendingFocus.current = { kind: 'edit', id: item.id }
-  }
-
-  /** The user moved to another editor: the last pick is done with. */
-  function endFilePick() {
-    setFileErrors([])
-    pickSourceId.current = null
-  }
-
-  function reopenDraft(entry: Draft<TEmbeddedItem, TPage>): boolean {
-    if (!editDraft(entry)) return false
-    endFilePick()
-    return true
-  }
-
-  function handleAddFiles(
-    source: Draft<TEmbeddedItem, TPage>,
-    files: File[]
-  ) {
-    pickSourceId.current = source.tempId
-    addFileDrafts(files, source).forEach((tempId) =>
-      fileDraftIds.current.add(tempId)
-    )
-  }
-
-  function handleFileReject(
-    entry: Draft<TEmbeddedItem, TPage>,
-    message: string,
-    stage: FileRejectStage
-  ) {
-    // an open editor stays, to pick another file
-    const isCollapsed =
-      fileDraftIds.current.delete(entry.tempId) || entry.isSaved
-    const isKept = isCollapsed && hasFileDetails(entry.tempId)
-    setFileErrors((current) => [
-      ...current,
-      isKept
-        ? `${message} Edit its entry to keep the details you entered.`
-        : message
-    ])
-    if (!isCollapsed || entry.kind !== 'new') return
-    if (!isKept) removeEntry(entry)
-    // a late upload failure leaves the open image alone
-    if (stage === 'check') collapsePickSource()
-  }
-
-  /** Leaves a blank file input for a pick's errors to sit under. */
-  function collapsePickSource() {
-    const source = openDraft
-    if (!source || source.tempId !== pickSourceId.current) return
-    // its own file was refused: it's already blank
-    if (!hasEntryContent(source.tempId)) return
-    // once, though several refusals can land in one commit
-    pickSourceId.current = null
-    // <body>: the picked input hides behind its preview
-    const focused = document.activeElement
-    const isFocusMoved =
-      !focused ||
-      focused === document.body ||
-      !!getFieldset(source.tempId)?.contains(focused)
-    // not `closeDraft`: it refuses a draft still uploading
-    if (!saveDraft(source, entryIndex(source))) return
-    const tempId = addNew()
-    if (isFocusMoved)
-      pendingFocus.current = { kind: 'create', tempId }
-  }
-
-  /** A chip left without its file would block submit unseen. */
-  function reopenInvalidDraft(event: React.InvalidEvent) {
-    const target = event.target
-    if (
-      !(target instanceof HTMLInputElement) ||
-      target.type !== 'file'
-    )
-      return
-    const entry = stableDrafts.find(
-      (draft) =>
-        draft.isSaved && getFieldset(draft.tempId)?.contains(target)
-    )
-    if (!entry) return
-    // the browser focuses the form's first invalid field
-    const firstInvalid = (
-      target.form ?? rootRef.current
-    )?.querySelector(
-      'input:invalid, select:invalid, textarea:invalid'
-    )
-    if (firstInvalid !== target || !reopenDraft(entry)) return
-    setFileErrors([target.validationMessage || 'Choose a file.'])
-    pendingFocus.current = { kind: 'create', tempId: entry.tempId }
+    requestFocus({ kind: 'edit', id: item.id })
   }
 
   function handleAddNew() {
     if (!closeOpenDrafts()) return
     endFilePick()
-    pendingFocus.current = { kind: 'create', tempId: addNew() }
+    requestFocus({ kind: 'create', tempId: addNew() })
   }
 
   function renderDraftFieldset(
@@ -965,7 +741,7 @@ export function ItemPicker<
     const tempId = editExisting(id)
     if (!tempId) return
     endFilePick()
-    pendingFocus.current = { kind: 'create', tempId }
+    requestFocus({ kind: 'create', tempId })
   }
 
   function renderExistingEntry(
@@ -1056,18 +832,6 @@ export function ItemPicker<
   // (empty list) or while a draft is open (the toggle carries label + Search).
   const isComboboxShown =
     isMulti || entries.length === 0 || isDraftOpen
-
-  // capture: runs before the input's own handler reports refusals
-  function handleChangeCapture(event: React.ChangeEvent) {
-    // an editor being typed in mustn't collapse
-    pickSourceId.current = null
-    if (
-      event.target instanceof HTMLInputElement &&
-      event.target.type === 'file'
-    ) {
-      setFileErrors([])
-    }
-  }
 
   return (
     <div
@@ -1175,12 +939,9 @@ export function ItemPicker<
                     setMultiMode('create')
                     const tempId = addNew(q || undefined)
                     if (isCreatedFromQuery && q) {
-                      autoSaveId.current = tempId
+                      saveOnMount(tempId)
                     } else {
-                      pendingFocus.current = {
-                        kind: 'create',
-                        tempId
-                      }
+                      requestFocus({ kind: 'create', tempId })
                     }
                   }
                 : undefined

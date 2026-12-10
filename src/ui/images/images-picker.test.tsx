@@ -382,6 +382,23 @@ describe('ImagesPicker picking several files', () => {
     expect(other).toHaveFocus()
   })
 
+  it('moves focus to a blank image after saving a multi-file pick', async () => {
+    await renderPicker()
+    pickFiles('a.jpg', 'b.jpg')
+    expect(await screen.findByText('b.jpg')).toBeVisible()
+    const save = within(
+      screen.getByRole('group', { name: /new image/i })
+    ).getByRole('button', { name: /save image/i })
+    await waitFor(() => expect(save).toBeEnabled())
+
+    fireEvent.click(save)
+
+    await waitFor(() => expect(openFileInput()).toHaveFocus())
+    expect(openFileInput()).not.toHaveValue()
+    expect(screen.getByText('a.jpg')).toBeVisible()
+    expect(screen.getByText('b.jpg')).toBeVisible()
+  })
+
   describe('once the open image can be collapsed', () => {
     // resolves b.jpg's pixel check as too small
     let refuseB: () => void

@@ -1,6 +1,8 @@
 import type { FocusEvent, ReactNode } from 'react'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 
+import { FIELD_SELECTOR } from '@/ui/form/first-field'
+
 /**
  * Whether every control a user fills in is empty. Hidden inputs
  * (bookkeeping fields) and controls in a hidden part of the details
@@ -9,7 +11,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 function isDetailsEmpty(fieldset: HTMLFieldSetElement): boolean {
   const controls = fieldset.querySelectorAll<
     HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
-  >('input:not([type="hidden"]), select, textarea')
+  >(FIELD_SELECTOR)
   for (const control of controls) {
     const hiddenAncestor = control.closest('[hidden]')
     if (

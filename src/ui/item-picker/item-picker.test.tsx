@@ -622,6 +622,8 @@ describe('ItemPicker', () => {
         ).not.toBeInTheDocument()
       })
 
+      // also guards hook order: with `usePendingFocus` called after
+      // `useAutoCreate`, the Edit request resolves before the chip mounts
       it('collapses straight to a chip holding the query', async () => {
         const { container } = renderCreateFromQuery()
 
@@ -652,6 +654,131 @@ describe('ItemPicker', () => {
           expect(screen.getByLabelText('Name')).toHaveFocus()
         )
         expect(screen.getByLabelText('Name')).toBeVisible()
+      })
+
+      describe('autoCreateQuery', () => {
+        /** The picker beside the field its text comes from, focused. */
+        function renderAutoCreate(text: string, props = {}) {
+          const ui = (value: string) => (
+            <>
+              <input aria-label='Title' />
+              <ItemPicker<Venue>
+                {...defaultProps}
+                isSearchFirst
+                isCreatedFromQuery
+                schema={z.object({ name: z.string().min(1) })}
+                renderEditItemForm={({ query }) => (
+                  <PrefixedInput
+                    field='name'
+                    aria-label='Name'
+                    defaultValue={query}
+                  />
+                )}
+                autoCreateQuery={value}
+                {...props}
+              />
+            </>
+          )
+          const result = render(ui(''))
+          screen.getByLabelText('Title').focus()
+          result.rerender(ui(text))
+          return {
+            ...result,
+            setText: (value: string) => result.rerender(ui(value))
+          }
+        }
+
+        function nameInput(container: HTMLElement) {
+          return container.querySelector('input[name="venue.name"]')
+        }
+
+        it('creates a chip from the text without taking focus', async () => {
+          const { container } = renderAutoCreate('Soap')
+
+          expect(
+            await screen.findByRole('button', { name: 'Edit' })
+          ).toBeVisible()
+          expect(nameInput(container)).toHaveValue('Soap')
+          expect(screen.getByLabelText('Title')).toHaveFocus()
+        })
+
+        it('follows the text while untouched', async () => {
+          const { container, setText } = renderAutoCreate('Soap')
+          await screen.findByRole('button', { name: 'Edit' })
+
+          setText('Soap Library')
+
+          await waitFor(() =>
+            expect(nameInput(container)).toHaveValue('Soap Library')
+          )
+          expect(
+            screen.getAllByRole('button', { name: 'Edit' })
+          ).toHaveLength(1)
+          expect(screen.getByLabelText('Title')).toHaveFocus()
+        })
+
+        it('removes the chip when the text is cleared', async () => {
+          const { container, setText } = renderAutoCreate('Soap')
+          await screen.findByRole('button', { name: 'Edit' })
+
+          setText('')
+
+          await waitFor(() =>
+            expect(nameInput(container)).not.toBeInTheDocument()
+          )
+          expect(screen.getByRole('combobox')).toBeInTheDocument()
+          // the emptying didn't pull focus to the search box
+          expect(screen.getByLabelText('Title')).toHaveFocus()
+        })
+
+        it('stops following once the chip is reopened', async () => {
+          const { container, setText } = renderAutoCreate('Soap')
+          fireEvent.click(
+            await screen.findByRole('button', { name: 'Edit' })
+          )
+          await waitFor(() =>
+            expect(screen.getByLabelText('Name')).toBeVisible()
+          )
+
+          setText('Soap Library')
+
+          expect(nameInput(container)).toHaveValue('Soap')
+          expect(screen.getByLabelText('Name')).toBeVisible()
+        })
+
+        it('isn’t recreated once removed', async () => {
+          const { container, setText } = renderAutoCreate('Soap')
+          fireEvent.click(
+            await screen.findByRole('button', {
+              name: /remove venue/i
+            })
+          )
+          await waitFor(() =>
+            expect(nameInput(container)).not.toBeInTheDocument()
+          )
+
+          setText('Soap Library')
+
+          expect(nameInput(container)).not.toBeInTheDocument()
+          expect(screen.getByRole('combobox')).toBeInTheDocument()
+        })
+
+        it('leaves an invalid draft open without taking focus', async () => {
+          renderAutoCreate('Soap', {
+            schema: z.object({
+              name: z.string().min(1),
+              city: z.string().min(1)
+            })
+          })
+
+          await waitFor(() =>
+            expect(screen.getByLabelText('Name')).toBeVisible()
+          )
+          expect(
+            screen.queryByRole('button', { name: 'Edit' })
+          ).not.toBeInTheDocument()
+          expect(screen.getByLabelText('Title')).toHaveFocus()
+        })
       })
     })
 

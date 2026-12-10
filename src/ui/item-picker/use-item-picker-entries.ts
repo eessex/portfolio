@@ -505,3 +505,9 @@ export function useItemPickerEntries<
     resetToDefaultOrder
   }
 }
+
+/** What `useItemPickerEntries` returns, for hooks built on it. */
+export type ItemPickerEntries<
+  TEmbeddedItem extends EmbeddedItem,
+  TPage extends PageItemClient
+> = ReturnType<typeof useItemPickerEntries<TEmbeddedItem, TPage>>

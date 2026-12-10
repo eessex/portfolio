@@ -105,6 +105,94 @@ function signInErrorMessage(error: unknown): string | undefined {
   return undefined
 }
 
+type IpLimit = { max: number; windowSeconds: number }
+
+/**
+ * The public flows' shared throttle, always in this order: a per-IP
+ * window limit (bounding the breach lookup and bcrypt work after
+ * it), then the breached check (so a rejected password neither
+ * spends anything nor counts as a failure), then the failure
+ * backoff. A response to return early with, or null.
+ */
+async function checkPublicAttempt({
+  windowKey,
+  failureKey = windowKey,
+  limit,
+  password,
+  passwordField
+}: {
+  windowKey: string
+  /** Backs off after failures; the window key unless given */
+  failureKey?: string
+  limit: IpLimit
+  password: string
+  passwordField?: string
+}): Promise<FormResponse<never> | null> {
+  const isWithinLimit = await checkWindowLimit(
+    windowKey,
+    limit.max,
+    limit.windowSeconds
+  )
+  if (!isWithinLimit) return { ok: false, message: THROTTLED_MESSAGE }
+
+  const breached = await breachedPasswordResponse(
+    password,
+    passwordField
+  )
+  if (breached) return breached
+
+  if ((await registerLoginAttempt(failureKey)) > 0) {
+    return { ok: false, message: THROTTLED_MESSAGE }
+  }
+  return null
+}
+
+/**
+ * Best-effort: by now the flow has spent its code or link, so a
+ * throttle-table failure mustn't skip the sign-in after it.
+ */
+async function clearThrottles(label: string, ...keys: string[]) {
+  try {
+    await Promise.all(keys.map((key) => clearFailedLogins(key)))
+  } catch (error) {
+    console.error(`${label}: failed to clear throttle`, error)
+  }
+}
+
+/**
+ * Signs in with credentials a flow just set. With `redirectTo`,
+ * success throws Next's redirect, which is rethrown. Null on
+ * success, else a response with `failureMessage`, since the change
+ * itself is already saved and must not look like it failed.
+ */
+async function signInAfterChange(
+  email: string,
+  password: string,
+  {
+    redirectTo,
+    failureMessage,
+    label
+  }: { redirectTo?: string; failureMessage: string; label: string }
+): Promise<FormResponse<never> | null> {
+  try {
+    await signIn('credentials', {
+      email,
+      password,
+      ...(redirectTo ? { redirectTo } : { redirect: false })
+    })
+    return null
+  } catch (error) {
+    unstable_rethrow(error)
+    console.error(`${label}: sign-in after change failed`, error)
+    return { ok: false, message: failureMessage }
+  }
+}
+
+const CREATED_SIGN_IN_FAILED_MESSAGE =
+  'Account created! Automatic sign-in failed — please log in at /login, then generate recovery codes on your Account page.'
+const PASSWORD_CHANGED_SIGN_IN_FAILED_MESSAGE =
+  'Password changed — please log in at /login.'
+
 /**
  * Deliberately public — unauthenticated visitors log in with it.
  */
@@ -137,8 +225,7 @@ const ACCOUNT_EXISTS_MESSAGE = 'An account already exists.'
 const CODE_EXPIRED_MESSAGE =
   'This code has expired. In Vercel, open Deployments and click Redeploy for a new one.'
 
-const SETUP_IP_LIMIT = 20
-const SETUP_IP_WINDOW_SECONDS = 60 * 60
+const SETUP_IP_LIMIT: IpLimit = { max: 20, windowSeconds: 60 * 60 }
 
 /**
  * Deliberately public — no admin exists yet. Returns the recovery
@@ -171,27 +258,13 @@ export async function completeSetup(
   // would otherwise reject the action, and Next.js masks a thrown
   // server-action error to a generic message in production.
   try {
-    // Bounds the breach lookups, which run before the code throttle
-    const isWithinLimit = await checkWindowLimit(
-      throttleKey,
-      SETUP_IP_LIMIT,
-      SETUP_IP_WINDOW_SECONDS
-    )
-    if (!isWithinLimit) {
-      return { ok: false, message: THROTTLED_MESSAGE }
-    }
-
-    // Before the code throttle, so a rejected password doesn't count
-    // as a failed attempt
-    const breached = await breachedPasswordResponse(
+    const denied = await checkPublicAttempt({
+      windowKey: throttleKey,
+      limit: SETUP_IP_LIMIT,
       password,
-      'password'
-    )
-    if (breached) return breached
-
-    if ((await registerLoginAttempt(throttleKey)) > 0) {
-      return { ok: false, message: THROTTLED_MESSAGE }
-    }
+      passwordField: 'password'
+    })
+    if (denied) return denied
 
     if (await hasUsers()) {
       return { ok: false, message: ACCOUNT_EXISTS_MESSAGE }
@@ -243,45 +316,22 @@ export async function completeSetup(
     return { ok: false, message: CODE_EXPIRED_MESSAGE }
   }
 
-  // Best-effort: the account is already committed at this point, so a
-  // throttle-table hiccup here must not strand the new admin without
-  // a session — log it and sign them in anyway.
-  try {
-    await clearFailedLogins(throttleKey)
-  } catch (error) {
-    console.error('completeSetup: failed to clear throttle', error)
-  }
+  await clearThrottles('completeSetup', throttleKey)
 
-  // No redirect: the form shows the recovery codes first
-  try {
-    await signIn('credentials', {
-      email: formData.get('email'),
-      password: formData.get('password'),
-      redirect: false
-    })
-    return { ok: true, res: { recoveryCodes } }
-  } catch (error) {
-    unstable_rethrow(error)
-    // The account exists and its setup code is already consumed, so
-    // /setup won't work again — a plain rethrow here would make this
-    // look like setup itself failed. Point them to /login instead.
-    console.error(
-      'completeSetup: sign-in after account creation failed',
-      error
-    )
-    return {
-      ok: false,
-      message:
-        'Account created! Automatic sign-in failed — please log in at /login, then generate recovery codes on your Account page.'
-    }
-  }
+  // No redirect: the form shows the recovery codes first. A failure
+  // points to /login, since the setup code is spent and /setup won't
+  // work again.
+  const signInFailed = await signInAfterChange(email, password, {
+    failureMessage: CREATED_SIGN_IN_FAILED_MESSAGE,
+    label: 'completeSetup'
+  })
+  return signInFailed ?? { ok: true, res: { recoveryCodes } }
 }
 
 const RECOVERY_NO_MATCH_MESSAGE =
   "That email and recovery code don't match."
 // Each attempt runs a full set of bcrypt compares
-const RECOVERY_IP_LIMIT = 20
-const RECOVERY_IP_WINDOW_SECONDS = 60 * 60
+const RECOVERY_IP_LIMIT: IpLimit = { max: 20, windowSeconds: 60 * 60 }
 
 /** Deliberately public — for admins who can't log in. */
 export async function recoverAccount(
@@ -299,24 +349,15 @@ export async function recoverAccount(
   const { email, code, newPassword } = validated.data
 
   try {
-    // Per IP too, since the email throttle is dodged by varying it
-    const isWithinLimit = await checkWindowLimit(
-      `recover:${await getClientIp()}`,
-      RECOVERY_IP_LIMIT,
-      RECOVERY_IP_WINDOW_SECONDS
-    )
-    if (!isWithinLimit) {
-      return { ok: false, message: THROTTLED_MESSAGE }
-    }
-
-    // Before the code check, so a rejected password doesn't use one
-    // up or count as a failed attempt
-    const breached = await breachedPasswordResponse(newPassword)
-    if (breached) return breached
-
-    if ((await registerLoginAttempt(email)) > 0) {
-      return { ok: false, message: THROTTLED_MESSAGE }
-    }
+    // Failures back off per email, like logins; the window is per
+    // IP, since the email throttle is dodged by varying it
+    const denied = await checkPublicAttempt({
+      windowKey: `recover:${await getClientIp()}`,
+      failureKey: email,
+      limit: RECOVERY_IP_LIMIT,
+      password: newPassword
+    })
+    if (denied) return denied
 
     const account = await fetchUnusedRecoveryCodesByEmail(email)
     const codeId = await findMatchingRecoveryCode(
@@ -341,30 +382,14 @@ export async function recoverAccount(
     return { ok: false, message: ACCOUNT_ERROR_MESSAGE }
   }
 
-  // Best-effort: the code is spent, so a failure here mustn't skip
-  // the sign-in
-  try {
-    await clearFailedLogins(email)
-  } catch (error) {
-    console.error('recoverAccount: failed to clear throttle', error)
-  }
+  await clearThrottles('recoverAccount', email)
 
-  try {
-    await signIn('credentials', {
-      email,
-      password: newPassword,
-      redirectTo: ACCOUNT_URL
-    })
-    return { ok: true }
-  } catch (error) {
-    // Successful sign-in redirects by throwing; let Next handle it.
-    unstable_rethrow(error)
-    console.error('recoverAccount: sign-in after reset failed', error)
-    return {
-      ok: false,
-      message: 'Password changed — please log in at /login.'
-    }
-  }
+  const signInFailed = await signInAfterChange(email, newPassword, {
+    redirectTo: ACCOUNT_URL,
+    failureMessage: PASSWORD_CHANGED_SIGN_IN_FAILED_MESSAGE,
+    label: 'recoverAccount'
+  })
+  return signInFailed ?? { ok: true }
 }
 
 type AccountResponse = FormResponse<Record<string, never>>
@@ -416,17 +441,12 @@ async function renewSession(
   email: string,
   password: string
 ): Promise<AccountResponse> {
-  try {
-    await signIn('credentials', { email, password, redirect: false })
-    return { ok: true }
-  } catch (error) {
-    unstable_rethrow(error)
-    console.error('renewSession: sign-in after change failed', error)
-    return {
-      ok: false,
-      message: 'Saved, but you were signed out — please log in again.'
-    }
-  }
+  const signInFailed = await signInAfterChange(email, password, {
+    failureMessage:
+      'Saved, but you were signed out — please log in again.',
+    label: 'renewSession'
+  })
+  return signInFailed ?? { ok: true }
 }
 
 /** Ends the account's other sessions. */
@@ -785,49 +805,7 @@ export async function revokeInvite(
 const INVALID_LINK_MESSAGE =
   'This link has expired or was already used. Ask an admin for a new one.'
 // Accepting runs a full recovery-code set of bcrypt hashes
-const LINK_IP_LIMIT = 20
-const LINK_IP_WINDOW_SECONDS = 60 * 60
-
-// Breached check between the window limit and the failure backoff,
-// so a rejected password isn't a failure
-/** The throttle key to clear on success, or a response */
-async function checkLinkAttempt(
-  bucket: 'invite' | 'reset',
-  password: string
-): Promise<string | FormResponse<never>> {
-  const throttleKey = `${bucket}:${await getClientIp()}`
-  const isWithinLimit = await checkWindowLimit(
-    throttleKey,
-    LINK_IP_LIMIT,
-    LINK_IP_WINDOW_SECONDS
-  )
-  if (!isWithinLimit) return { ok: false, message: THROTTLED_MESSAGE }
-
-  const breached = await breachedPasswordResponse(password)
-  if (breached) return breached
-
-  if ((await registerLoginAttempt(throttleKey)) > 0) {
-    return { ok: false, message: THROTTLED_MESSAGE }
-  }
-  return throttleKey
-}
-
-// Also the email's login backoff, or failed logins from before the
-// new password would block its sign-in. Best-effort: the link is
-// already spent, so this mustn't skip the sign-in.
-async function clearLinkThrottles(
-  throttleKey: string,
-  email: string
-) {
-  try {
-    await Promise.all([
-      clearFailedLogins(throttleKey),
-      clearFailedLogins(email)
-    ])
-  } catch (error) {
-    console.error('Failed to clear link throttles', error)
-  }
-}
+const LINK_IP_LIMIT: IpLimit = { max: 20, windowSeconds: 60 * 60 }
 
 /**
  * Deliberately public, gated by the invite link's token. Returns the
@@ -847,12 +825,16 @@ export async function acceptInvite(
   }
   const { token, name, email, newPassword } = validated.data
 
-  let recoveryCodes: string[]
   let throttleKey: string
+  let recoveryCodes: string[]
   try {
-    const attempt = await checkLinkAttempt('invite', newPassword)
-    if (typeof attempt !== 'string') return attempt
-    throttleKey = attempt
+    throttleKey = `invite:${await getClientIp()}`
+    const denied = await checkPublicAttempt({
+      windowKey: throttleKey,
+      limit: LINK_IP_LIMIT,
+      password: newPassword
+    })
+    if (denied) return denied
 
     const tokenHash = hashUserToken(token)
     if (!(await isUserTokenLive('invite', tokenHash))) {
@@ -884,28 +866,16 @@ export async function acceptInvite(
     return { ok: false, message: ACCOUNT_ERROR_MESSAGE }
   }
 
-  await clearLinkThrottles(throttleKey, email)
+  // Also the email's login backoff, or failed logins from before the
+  // new password would block its sign-in
+  await clearThrottles('acceptInvite', throttleKey, email)
 
   // No redirect: the form shows the recovery codes first
-  try {
-    await signIn('credentials', {
-      email,
-      password: newPassword,
-      redirect: false
-    })
-    return { ok: true, res: { recoveryCodes } }
-  } catch (error) {
-    unstable_rethrow(error)
-    console.error(
-      'acceptInvite: sign-in after creation failed',
-      error
-    )
-    return {
-      ok: false,
-      message:
-        'Account created! Automatic sign-in failed — please log in at /login, then generate recovery codes on your Account page.'
-    }
-  }
+  const signInFailed = await signInAfterChange(email, newPassword, {
+    failureMessage: CREATED_SIGN_IN_FAILED_MESSAGE,
+    label: 'acceptInvite'
+  })
+  return signInFailed ?? { ok: true, res: { recoveryCodes } }
 }
 
 /** Deliberately public, gated by the reset link's token. */
@@ -923,12 +893,16 @@ export async function resetPasswordWithLink(
   }
   const { token, newPassword } = validated.data
 
-  let email: string
   let throttleKey: string
+  let email: string
   try {
-    const attempt = await checkLinkAttempt('reset', newPassword)
-    if (typeof attempt !== 'string') return attempt
-    throttleKey = attempt
+    throttleKey = `reset:${await getClientIp()}`
+    const denied = await checkPublicAttempt({
+      windowKey: throttleKey,
+      limit: LINK_IP_LIMIT,
+      password: newPassword
+    })
+    if (denied) return denied
 
     const tokenHash = hashUserToken(token)
     if (!(await isUserTokenLive('reset', tokenHash))) {
@@ -947,22 +921,13 @@ export async function resetPasswordWithLink(
     return { ok: false, message: ACCOUNT_ERROR_MESSAGE }
   }
 
-  await clearLinkThrottles(throttleKey, email)
+  // Also the email's login backoff, as for an invite
+  await clearThrottles('resetPasswordWithLink', throttleKey, email)
 
-  try {
-    await signIn('credentials', {
-      email,
-      password: newPassword,
-      redirectTo: ACCOUNT_URL
-    })
-    return { ok: true }
-  } catch (error) {
-    // Successful sign-in redirects by throwing; let Next handle it.
-    unstable_rethrow(error)
-    console.error('resetPasswordWithLink: sign-in failed', error)
-    return {
-      ok: false,
-      message: 'Password changed — please log in at /login.'
-    }
-  }
+  const signInFailed = await signInAfterChange(email, newPassword, {
+    redirectTo: ACCOUNT_URL,
+    failureMessage: PASSWORD_CHANGED_SIGN_IN_FAILED_MESSAGE,
+    label: 'resetPasswordWithLink'
+  })
+  return signInFailed ?? { ok: true }
 }

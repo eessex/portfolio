@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import { type JSX, useId, useState } from 'react'
 import React from 'react'
 
+import { describedBy } from '@/ui/form/described-by'
 import { FieldErrorList } from '@/ui/form/field-error-list'
 import styles from '@/ui/form/form.module.scss'
 import { InputLabel } from '@/ui/form/input-label'
@@ -91,14 +92,12 @@ export function Input<T extends InputElement = HTMLInputElement>({
     attributes as React.InputHTMLAttributes<HTMLInputElement>
   )?.required
 
-  const describedby =
-    [
-      description && descriptionId,
-      validationText && validationId,
-      errors?.length && errorId
-    ]
-      .filter(Boolean)
-      .join(' ') || undefined
+  const describedby = describedBy(
+    description && descriptionId,
+    validationText && validationId,
+    !!errors?.length && errorId,
+    attributes?.['aria-describedby']
+  )
 
   const inputClassName = clsx(
     className,

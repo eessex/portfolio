@@ -58,6 +58,82 @@ describe('Select', () => {
     expect(select).toHaveAttribute('aria-describedby', alert.id)
   })
 
+  it('links its description, then its errors', () => {
+    render(
+      <Select
+        label='Type'
+        description='Pick one.'
+        options={options}
+        errors={['Required']}
+      />
+    )
+
+    const description = screen.getByText('Pick one.')
+    expect(
+      screen.getByRole('combobox', { name: /type/i })
+    ).toHaveAttribute(
+      'aria-describedby',
+      `${description.id} ${screen.getByRole('alert').id}`
+    )
+  })
+
+  it('links only its description without errors', () => {
+    render(
+      <Select
+        label='Type'
+        description='Pick one.'
+        options={options}
+      />
+    )
+
+    const select = screen.getByRole('combobox', { name: /type/i })
+    expect(select).toHaveAttribute(
+      'aria-describedby',
+      screen.getByText('Pick one.').id
+    )
+    expect(select).toHaveAccessibleDescription('Pick one.')
+    expect(select).not.toHaveAttribute('aria-invalid')
+  })
+
+  it('keeps a caller’s aria-describedby and aria-invalid', () => {
+    render(
+      <>
+        <p id='hint'>Hint.</p>
+        <Select
+          label='Type'
+          description='Pick one.'
+          options={options}
+          errors={['Required']}
+          attributes={{
+            'aria-describedby': 'hint',
+            'aria-invalid': false
+          }}
+        />
+      </>
+    )
+
+    const select = screen.getByRole('combobox', { name: /type/i })
+    expect(select).toHaveAttribute(
+      'aria-describedby',
+      `${screen.getByText('Pick one.').id} ${screen.getByRole('alert').id} hint`
+    )
+    expect(select).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('keeps a caller’s aria-invalid without errors', () => {
+    render(
+      <Select
+        label='Type'
+        options={options}
+        attributes={{ 'aria-invalid': true }}
+      />
+    )
+
+    expect(
+      screen.getByRole('combobox', { name: /type/i })
+    ).toHaveAttribute('aria-invalid', 'true')
+  })
+
   it('has no error state without errors', () => {
     render(<Select label='Type' options={options} errors={[]} />)
 

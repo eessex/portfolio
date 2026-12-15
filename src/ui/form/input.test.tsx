@@ -89,6 +89,24 @@ describe('Input', () => {
         expect.stringContaining(error.id)
       )
     })
+
+    it('keeps a caller’s aria-describedby after its own ids', () => {
+      render(
+        <Input
+          label='URL'
+          attributes={{ name: 'url', 'aria-describedby': 'hint' }}
+          validationText='Enter a valid URL'
+          errors={['Invalid url']}
+        />
+      )
+
+      expect(screen.getByLabelText(/url/i)).toHaveAttribute(
+        'aria-describedby',
+        `${screen.getByText('Enter a valid URL').id} ${
+          screen.getByRole('alert').id
+        } hint`
+      )
+    })
   })
 
   describe('onBlur prop', () => {

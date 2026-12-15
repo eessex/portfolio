@@ -1,6 +1,7 @@
 import { XMarkIcon } from '@heroicons/react/24/outline'
 import { useId, useState } from 'react'
 
+import { describedBy } from '@/ui/form/described-by'
 import { InputLabel } from '@/ui/form/input-label'
 import styles from '@/ui/search-input/search-input.module.scss'
 
@@ -74,7 +75,7 @@ export function SearchInput({
         <input
           aria-controls={ariaControls}
           aria-activedescendant={ariaActivedescendant}
-          aria-describedby={description ? descriptionId : undefined}
+          aria-describedby={describedBy(description && descriptionId)}
           id={inputId}
           placeholder={
             placeholder || (isLabelHidden ? label : undefined)

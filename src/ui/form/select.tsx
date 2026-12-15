@@ -32,8 +32,13 @@ export function Select({
   value?: string | undefined
 }) {
   const id = useId()
+  const descriptionId = useId()
   const errorId = useId()
   const isInvalid = !!errors?.length
+  const describedby =
+    [description && descriptionId, isInvalid && errorId]
+      .filter(Boolean)
+      .join(' ') || undefined
 
   if (!options || options.length === 0) return null
 
@@ -48,12 +53,13 @@ export function Select({
         isRequired={attributes?.required}
         label={label}
         description={description}
+        descriptionId={descriptionId}
       />
 
       <div className={styles['select']}>
         <select
           aria-controls={ariaControls}
-          aria-describedby={isInvalid ? errorId : undefined}
+          aria-describedby={describedby}
           aria-invalid={isInvalid || undefined}
           defaultValue={value}
           id={id}

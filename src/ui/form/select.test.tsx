@@ -58,6 +58,21 @@ describe('Select', () => {
     expect(select).toHaveAttribute('aria-describedby', alert.id)
   })
 
+  it('links its description, along with any errors', () => {
+    render(
+      <Select
+        label='Type'
+        description='Pick one.'
+        options={options}
+        errors={['Required']}
+      />
+    )
+
+    expect(
+      screen.getByRole('combobox', { name: /type/i })
+    ).toHaveAccessibleDescription(/^Pick one\. Required/)
+  })
+
   it('has no error state without errors', () => {
     render(<Select label='Type' options={options} errors={[]} />)
 

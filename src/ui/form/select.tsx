@@ -1,6 +1,7 @@
 import { useId } from 'react'
 
 import { camelToSentence } from '@/lib/strings'
+import { describedBy } from '@/ui/form/described-by'
 import { FieldErrorList } from '@/ui/form/field-error-list'
 import styles from '@/ui/form/form.module.scss'
 import { InputLabel } from '@/ui/form/input-label'
@@ -35,10 +36,11 @@ export function Select({
   const descriptionId = useId()
   const errorId = useId()
   const isInvalid = !!errors?.length
-  const describedby =
-    [description && descriptionId, isInvalid && errorId]
-      .filter(Boolean)
-      .join(' ') || undefined
+  const describedby = describedBy(
+    description && descriptionId,
+    isInvalid && errorId,
+    attributes?.['aria-describedby']
+  )
 
   if (!options || options.length === 0) return null
 
@@ -59,12 +61,15 @@ export function Select({
       <div className={styles['select']}>
         <select
           aria-controls={ariaControls}
-          aria-describedby={describedby}
-          aria-invalid={isInvalid || undefined}
           defaultValue={value}
           id={id}
           onChange={(e) => onChange?.(e.target.value)}
           {...attributes}
+          // after the spread: merged with the caller's, not replaced
+          aria-describedby={describedby}
+          aria-invalid={
+            isInvalid ? true : attributes?.['aria-invalid']
+          }
         >
           {placeholder && <option value=''>{placeholder}</option>}
 
